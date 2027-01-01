@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.6.0 (unreleased)
+## 0.6.0 (private beta)
 
 **Windows 11 x64 · OBS Studio 32 or 33 x64**
 
@@ -8,7 +8,7 @@
 - Set the tempo, map sound to motion or color, and add tracers, echo or swirl. Use **Reduce motion** for a quieter scene.
 - Keep your existing scenes. New sources still use Original, Energetic and 30 FPS. Meters stay off by default.
 
-**Install:** Close OBS. Pick one ZIP inside the download and follow the [install guide](README.md#install).
+**Install:** Close OBS. Choose one ZIP from the [0.6.0 release](https://github.com/VRC-Staples/Fluidly-OBS/releases/tag/v0.6.0). Follow the [install guide](README.md#install).
 
 | OBS | File |
 | --- | --- |

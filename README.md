@@ -2,9 +2,9 @@
 
 Turn audio into a moving background. Show the current track, the visualizer or both.
 
-**0.4.0 downloads:** [OBS 33 ZIP][obs33] · [OBS 32 ZIP][obs32] · [OBS 32 portable ZIP][portable32] · [Starter scene][starter] · [All files][release]
+**0.6.0 private beta:** [OBS 33 ZIP][obs33] · [OBS 32 ZIP][obs32] · [OBS 32 portable ZIP][portable32] · [Windows installer][setup] · [Starter scene][starter] · [All files][release]
 
-**Testing 0.6.0?** Use the [candidate files](CHANGELOG.md#060-unreleased), not the older downloads above. Try [Hybrid motion](#try-hybrid-motion) with any supported input.
+[What’s new](CHANGELOG.md#060-private-beta) · [Try Hybrid motion](#try-hybrid-motion)
 
 ![Original in OBS with a white track title and lavender artist name at the bottom left](docs/images/original.gif)
 
@@ -45,18 +45,18 @@ Already use portable OBS? Start at step 3.
 <details>
 <summary>Windows installer: install without copying folders</summary>
 
-Run [Windows setup for 0.4.0][setup] or the installer from your beta files. Check the OBS version and destination. Select **Install**.
+Run [Windows setup for 0.6.0][setup]. Check the OBS version and destination. Select **Install**.
 
 For a custom location, open PowerShell in the download folder. Replace the example filename and path with yours:
 
 ```powershell
-.\Fluidly-OBS-0.4.0-windows-x64.exe --obs-root "D:\Apps\obs-studio"
+.\Fluidly-OBS-0.6.0-windows-x64.exe --obs-root "D:\Apps\obs-studio"
 ```
 
 For portable OBS, use a standard account. The target folder must contain `portable_mode.txt`.
 
 ```powershell
-.\Fluidly-OBS-0.4.0-windows-x64.exe --portable "D:\Portable OBS"
+.\Fluidly-OBS-0.6.0-windows-x64.exe --portable "D:\Portable OBS"
 ```
 
 </details>
@@ -247,10 +247,10 @@ Use Setup from the same or a newer release. Setup cannot replace a ZIP install o
 In the download folder, open PowerShell. Replace the example filename with your download:
 
 ```powershell
-Get-FileHash .\Fluidly-OBS-0.4.0-OBS33.zip -Algorithm SHA256
+Get-FileHash .\Fluidly-OBS-0.6.0-OBS33.zip -Algorithm SHA256
 ```
 
-Compare the hash with `SHA256SUMS.txt` from the **same release** ([0.4.0 checksums][checksums]). If they differ, do not use the file.
+Compare the hash with `SHA256SUMS.txt` from the **same release** ([0.6.0 checksums][checksums]). If they differ, do not use the file.
 
 ## Privacy and audio
 
@@ -297,10 +297,10 @@ Test scene import, Studio Mode, playback, pause, font changes and restart on bot
 
 [Changelog](CHANGELOG.md) · [GPL-2.0-or-later](LICENSE) · [Third-party notices](NOTICE.md)
 
-[obs33]: https://github.com/VRC-Staples/Fluidly-OBS/releases/download/v0.4.0/Fluidly-OBS-0.4.0-OBS33.zip
-[obs32]: https://github.com/VRC-Staples/Fluidly-OBS/releases/download/v0.4.0/Fluidly-OBS-0.4.0-OBS32.zip
-[portable32]: https://github.com/VRC-Staples/Fluidly-OBS/releases/download/v0.4.0/Fluidly-OBS-0.4.0-OBS32-portable.zip
-[starter]: https://github.com/VRC-Staples/Fluidly-OBS/releases/download/v0.4.0/Fluidly-Starter-Scene.json
-[setup]: https://github.com/VRC-Staples/Fluidly-OBS/releases/download/v0.4.0/Fluidly-OBS-0.4.0-windows-x64.exe
-[checksums]: https://github.com/VRC-Staples/Fluidly-OBS/releases/download/v0.4.0/SHA256SUMS.txt
-[release]: https://github.com/VRC-Staples/Fluidly-OBS/releases/tag/v0.4.0
+[obs33]: https://github.com/VRC-Staples/Fluidly-OBS/releases/download/v0.6.0/Fluidly-OBS-0.6.0-OBS33.zip
+[obs32]: https://github.com/VRC-Staples/Fluidly-OBS/releases/download/v0.6.0/Fluidly-OBS-0.6.0-OBS32.zip
+[portable32]: https://github.com/VRC-Staples/Fluidly-OBS/releases/download/v0.6.0/Fluidly-OBS-0.6.0-OBS32-portable.zip
+[starter]: https://github.com/VRC-Staples/Fluidly-OBS/releases/download/v0.6.0/Fluidly-Starter-Scene.json
+[setup]: https://github.com/VRC-Staples/Fluidly-OBS/releases/download/v0.6.0/Fluidly-OBS-0.6.0-windows-x64.exe
+[checksums]: https://github.com/VRC-Staples/Fluidly-OBS/releases/download/v0.6.0/SHA256SUMS.txt
+[release]: https://github.com/VRC-Staples/Fluidly-OBS/releases/tag/v0.6.0
