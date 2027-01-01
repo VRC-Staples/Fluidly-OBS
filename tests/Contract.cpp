@@ -53,6 +53,12 @@ int main(int argc, char **argv)
     auto *toggle = obs_properties_get(overlay, "showMeter");
     auto *colors = obs_properties_get(overlay, "meter_colors");
     CHECK(style && toggle && colors && !obs_data_get_bool(style, "showMeter"));
+    auto *title = obs_data_get_obj(style, "title_font");
+    auto *artist = obs_data_get_obj(style, "artist_font");
+    CHECK(title && artist);
+    CHECK(obs_data_get_int(title, "size") == 44 && obs_data_get_int(artist, "size") == 25);
+    obs_data_release(title);
+    obs_data_release(artist);
     CHECK(!obs_property_visible(colors));
     CHECK((obs_data_get_int(style, "title_color") & 0xffffff) == 0xffffff);
     CHECK((obs_data_get_int(style, "artist_color") & 0xffffff) == 0xf4f5be);

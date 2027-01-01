@@ -275,6 +275,8 @@ void fontDefault(obs_data_t *s, const char *key, const char *face, int size, int
     obs_data_set_default_obj(s, key, font.get());
 }
 
+constexpr float textInset = 40;
+
 struct Line {
     Child text;
     Line() : text(makeChild("text_gdiplus", nullptr)) {}
@@ -299,7 +301,7 @@ struct Line {
         if (!width || !height) return 0;
         float scale = std::min({size, 1680 / width, 440 / height});
         gs_matrix_push();
-        gs_matrix_translate3f(112, bottom - height * scale, 0);
+        gs_matrix_translate3f(textInset, bottom - height * scale, 0);
         gs_matrix_scale3f(scale, scale, 1);
         obs_source_video_render(text.get());
         gs_matrix_pop();
@@ -330,9 +332,10 @@ struct Overlay final : Source {
     void render() override
     {
         if (cursor.title.empty() && !preview) return;
-        float h = 0;
-        if (!cursor.artist.empty() || (preview && cursor.title.empty())) h = artist.draw(979, scale);
-        title.draw(979 - std::max(65 * scale, h), scale);
+        float bottom = 1080 - textInset;
+        if (!cursor.artist.empty() || (preview && cursor.title.empty()))
+            bottom -= artist.draw(bottom, scale);
+        title.draw(bottom, scale);
     }
     void enumerate(obs_source_enum_proc_t visit, void *param) override
     {
@@ -404,8 +407,8 @@ bool obs_module_load()
     overlay.get_name = [](void *) { return "Fluidly Now Playing"; };
     overlay.create = create<Overlay>;
     overlay.get_defaults = [](obs_data_t *s) {
-        fontDefault(s, "title_font", "Segoe UI", 88, OBS_FONT_BOLD);
-        fontDefault(s, "artist_font", "Segoe UI Semibold", 50, 0);
+        fontDefault(s, "title_font", "Segoe UI", 44, OBS_FONT_BOLD);
+        fontDefault(s, "artist_font", "Segoe UI Semibold", 25, 0);
         obs_data_set_default_int(s, "overlay_scale", 100);
         obs_data_set_default_int(s, "title_color", 0xffffffff);
         obs_data_set_default_int(s, "artist_color", 0xfff4f5be);

@@ -100,6 +100,22 @@ public:
     }
 };
 
+using Session = GlobalSystemMediaTransportControlsSession;
+
+struct Playing {
+    Session spotify{nullptr}, fast{nullptr};
+
+    void add(const Session& session) {
+        auto id = session.SourceAppUserModelId();
+        const bool isFast = !_wcsicmp(id.c_str(), L"spotifast.exe");
+        if (!isFast && _wcsicmp(id.c_str(), L"SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify") &&
+            _wcsicmp(id.c_str(), L"Spotify.exe") && _wcsicmp(id.c_str(), L"Spotify")) return;
+        auto playback = session.GetPlaybackInfo();
+        if (playback && playback.PlaybackStatus() == Status::Playing)
+            (isFast ? fast : spotify) = session;
+    }
+};
+
 struct Reader final : Media {
     std::mutex mutex;
     Snapshot latest;
@@ -157,7 +173,8 @@ struct Reader final : Media {
         struct Apartment { ~Apartment() { uninit_apartment(); } } apartment;
         Manager manager{nullptr};
         std::unique_ptr<Loopback> loop;
-        ULONGLONG next = 0;
+        ULONGLONG next = 0, lastSignal = 0;
+        bool usingFast = false, both = false;
         std::string frame;
         std::array<float, 3> levels{};
         while (!stop.stop_requested()) {
@@ -185,29 +202,41 @@ struct Reader final : Media {
                     readingMetadata = true;
                     next = now + 650;
                     if (!manager) manager = Manager::RequestAsync().get();
+                    Playing playing;
+                    for (auto const& session : manager.GetSessions()) playing.add(session);
+                    if (!both) lastSignal = now;
+                    both = playing.spotify && playing.fast;
+                    // Connect mirrors playback in both clients. The Windows media target
+                    // can change on a skip even though the audio output hasn't moved.
+                    if (!both) usingFast = bool(playing.fast);
+                    else if (!loop) usingFast = manager.GetCurrentSession() == playing.fast;
+                    else if (now - lastSignal >= 1200) usingFast = !usingFast;
+
+                    auto& session = usingFast ? playing.fast : playing.spotify;
                     const wchar_t* player = nullptr;
-                    for (auto const& session : manager.GetSessions()) {
-                        auto id = session.SourceAppUserModelId();
-                        bool fast = !_wcsicmp(id.c_str(), L"spotifast.exe");
-                        if (!fast && _wcsicmp(id.c_str(), L"SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify") &&
-                            _wcsicmp(id.c_str(), L"Spotify.exe") && _wcsicmp(id.c_str(), L"Spotify")) continue;
-                        auto playback = session.GetPlaybackInfo();
-                        if (!playback || playback.PlaybackStatus() != Status::Playing) continue;
+                    if (session) {
+                        player = usingFast ? L"spotifast.exe" : L"Spotify.exe";
                         auto info = session.TryGetMediaPropertiesAsync().get();
-                        if (!info) continue;
-                        player = fast ? L"spotifast.exe" : L"Spotify.exe";
-                        update(to_string(info.Title()), to_string(info.Artist()));
-                        break;
-                    }
-                    if (!player) update({}, {});
+                        if (info) update(to_string(info.Title()), to_string(info.Artist()));
+                        else update({}, {});
+                    } else update({}, {});
                     readingMetadata = false;
                     DWORD pid = player && analyze ? playerRoot(player) : 0;
-                    if (loop && (pid != loop->pid || !loop->alive())) loop.reset();
-                    if (pid && !loop) loop = std::make_unique<Loopback>(pid);
+                    if (loop && (pid != loop->pid || !loop->alive())) {
+                        loop.reset();
+                        std::lock_guard guard(mutex);
+                        clearFrame();
+                    }
+                    if (pid && !loop) {
+                        loop = std::make_unique<Loopback>(pid);
+                        lastSignal = now;
+                    }
                     std::lock_guard guard(mutex);
                     latest.error = analyze && player && !pid ? HRESULT_FROM_WIN32(ERROR_NOT_FOUND) : S_OK;
                 }
-                if (loop && loop->read(visual ? &frame : nullptr, meter ? &levels : nullptr)) {
+                if (loop && loop->read(visual ? &frame : nullptr, (meter || both) ? &levels : nullptr)) {
+                    if (both && std::any_of(levels.begin(), levels.end(), [](float level) { return level > 0; }))
+                        lastSignal = now;
                     std::lock_guard guard(mutex);
                     if (visual) latest.bands.swap(frame);
                     else latest.bands.clear();

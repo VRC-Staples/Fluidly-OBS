@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.4.0](https://github.com/VRC-Staples/Fluidly-OBS/releases/tag/v0.4.0)
+
+- Now Playing uses smaller text at the bottom left: 44 for the title and 25 for the artist. Saved font sizes still apply.
+- When Spotify and Spotifast mirror the same track, Fluidly follows the app producing audio.
+- The guide shows the Original preset in motion and how to match its rounded Nunito lettering.
+
 ## [0.3.0](https://github.com/VRC-Staples/Fluidly-OBS/releases/tag/v0.3.0)
 
 - Choose separate title and artist colors in Fluidly Now Playing.

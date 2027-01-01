@@ -1,10 +1,10 @@
 # Fluidly for OBS
 
-Add a fluid background that reacts to Spotify, show the current title and artist, or use both.
+Show the current track, add a background that reacts to Spotify or Spotifast, or use both.
 
 [Download for OBS 33][obs33] · [Download for OBS 32][obs32] · [Starter scene][starter] · [All downloads][release]
 
-![Orion Veil in OBS with a white track title and lavender artist name over purple swirls](docs/images/orion-veil.png)
+![Original in OBS with a white track title and lavender artist name at the bottom left](docs/images/original.gif)
 
 [Install](#install) · [Set up a scene](#set-up-a-scene) · [Recreate this look](#recreate-this-look) · [Troubleshooting](#troubleshooting)
 
@@ -43,13 +43,13 @@ Close OBS. Run [Windows setup][setup]. Make sure that the OBS version and destin
 For a custom location, open PowerShell in the download folder. Use the command for your setup and replace the example path:
 
 ```powershell
-.\Fluidly-OBS-0.3.0-windows-x64.exe --obs-root "D:\Apps\obs-studio"
+.\Fluidly-OBS-0.4.0-windows-x64.exe --obs-root "D:\Apps\obs-studio"
 ```
 
 For portable OBS, use a standard account. The target folder must contain `portable_mode.txt`.
 
 ```powershell
-.\Fluidly-OBS-0.3.0-windows-x64.exe --portable "D:\Portable OBS"
+.\Fluidly-OBS-0.4.0-windows-x64.exe --portable "D:\Portable OBS"
 ```
 
 </details>
@@ -99,20 +99,20 @@ If the canvas size differs, select both sources. Right-click the selection and c
 
 ## Recreate this look
 
-Double-click **Fluidly Visualizer** in Sources. Under **Presets**, set **Complete look** to **Orion Veil**. Leave **Palette**, **Physics** and **Lighting** on **Follow look**. Select **OK**.
+Double-click **Fluidly Visualizer** in Sources. Under **Presets**, choose **Original** for **Complete look**. Leave **Palette**, **Physics** and **Lighting** on **Follow look**. Select **OK**.
 
-![Visualizer presets with Orion Veil selected and all three overrides set to Follow look](docs/images/presets.png)
+![Visualizer presets with Original selected and all three overrides set to Follow look](docs/images/presets.png)
 
 Double-click **Fluidly Now Playing**. Under **Track**, use **Select font** and **Select color** for each line:
 
 | Line | Font | Size | Color |
 | --- | --- | ---: | --- |
-| Title | Inter Bold | 88 | `#FFFFFF` |
-| Artist | Inter Bold | 50 | `#EDC9FF` |
+| Title | Nunito ExtraBold | 44 | `#FFFFFF` |
+| Artist | Nunito Bold | 25 | `#EDC9FF` |
 
-![Track properties with Inter Bold, white title text and lavender artist text](docs/images/track.png)
+![Now Playing properties with Nunito ExtraBold for the white title and Nunito Bold for the lavender artist](docs/images/track.png)
 
-For Inter Bold, choose **Inter** under **Font** and **Bold** under **Font style**. If Inter is not installed, use any local font. Select **OK** to save.
+New sources use Segoe UI Bold (44) and Segoe UI Semibold (25) at the bottom left. To match the preview, install [Nunito](https://fonts.google.com/specimen/Nunito) Bold and ExtraBold before opening OBS. Choose each weight in the font picker and select **OK**. Nunito is optional.
 
 **Overlay size (%)** scales both lines together. Use **Preview when paused** to position the text without playback.
 
@@ -121,7 +121,7 @@ For Inter Bold, choose **Inter** under **Font** and **Bold** under **Font style*
 
 Change **Complete look** to **Blue Torch**. The text settings stay the same.
 
-![Blue Torch with pale blue wisps on black and the same Inter Bold overlay](docs/images/blue-torch.png)
+![Blue Torch with pale blue wisps on black and the same Nunito overlay](docs/images/blue-torch.png)
 
 </details>
 
@@ -168,7 +168,7 @@ If you used `--obs-root` or `--portable`, use the same option and path again. Af
 In the download folder, open PowerShell. Replace the example filename with your download:
 
 ```powershell
-Get-FileHash .\Fluidly-OBS-0.3.0-OBS33.zip -Algorithm SHA256
+Get-FileHash .\Fluidly-OBS-0.4.0-OBS33.zip -Algorithm SHA256
 ```
 
 Compare the hash with the entry for that file in [SHA256SUMS.txt][checksums]. If they differ, do not use the file.
@@ -205,10 +205,10 @@ For a release, update `VERSION`, the download links and the changelog. Test scen
 
 [Changelog](CHANGELOG.md) · [GPL-2.0-or-later](LICENSE) · [Third-party notices](NOTICE.md)
 
-[obs33]: https://github.com/VRC-Staples/Fluidly-OBS/releases/download/v0.3.0/Fluidly-OBS-0.3.0-OBS33.zip
-[obs32]: https://github.com/VRC-Staples/Fluidly-OBS/releases/download/v0.3.0/Fluidly-OBS-0.3.0-OBS32.zip
-[portable32]: https://github.com/VRC-Staples/Fluidly-OBS/releases/download/v0.3.0/Fluidly-OBS-0.3.0-OBS32-portable.zip
-[starter]: https://github.com/VRC-Staples/Fluidly-OBS/releases/download/v0.3.0/Fluidly-Starter-Scene.json
-[setup]: https://github.com/VRC-Staples/Fluidly-OBS/releases/download/v0.3.0/Fluidly-OBS-0.3.0-windows-x64.exe
-[checksums]: https://github.com/VRC-Staples/Fluidly-OBS/releases/download/v0.3.0/SHA256SUMS.txt
-[release]: https://github.com/VRC-Staples/Fluidly-OBS/releases/tag/v0.3.0
+[obs33]: https://github.com/VRC-Staples/Fluidly-OBS/releases/download/v0.4.0/Fluidly-OBS-0.4.0-OBS33.zip
+[obs32]: https://github.com/VRC-Staples/Fluidly-OBS/releases/download/v0.4.0/Fluidly-OBS-0.4.0-OBS32.zip
+[portable32]: https://github.com/VRC-Staples/Fluidly-OBS/releases/download/v0.4.0/Fluidly-OBS-0.4.0-OBS32-portable.zip
+[starter]: https://github.com/VRC-Staples/Fluidly-OBS/releases/download/v0.4.0/Fluidly-Starter-Scene.json
+[setup]: https://github.com/VRC-Staples/Fluidly-OBS/releases/download/v0.4.0/Fluidly-OBS-0.4.0-windows-x64.exe
+[checksums]: https://github.com/VRC-Staples/Fluidly-OBS/releases/download/v0.4.0/SHA256SUMS.txt
+[release]: https://github.com/VRC-Staples/Fluidly-OBS/releases/tag/v0.4.0
