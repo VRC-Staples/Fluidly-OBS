@@ -20,7 +20,7 @@ jobs:
         run: |
           $v = (Get-Content VERSION -Raw).Trim()
           if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -ne "v$v") { throw 'Tag must match VERSION' }
-          ./Build.ps1 -ModuleOnly -Release
+          ./tools/Build.ps1 -ModuleOnly -Release
           "PACKAGE_DIR=dist/$v" >> $env:GITHUB_ENV
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:

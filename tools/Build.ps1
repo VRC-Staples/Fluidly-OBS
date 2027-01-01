@@ -3,7 +3,8 @@ param([switch]$Test, [switch]$Live, [switch]$ModuleOnly, [switch]$Release)
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $originalPath = $env:Path
-Push-Location $PSScriptRoot
+$root = Split-Path -Parent $PSScriptRoot
+Push-Location $root
 try {
     $version = (Get-Content VERSION -Raw).Trim()
     if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'VERSION must be major.minor.patch' }
@@ -17,13 +18,13 @@ try {
     Import-Module $devShell
     Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64' | Out-Null
     if ($env:VSCMD_ARG_TGT_ARCH -ne 'x64') { throw 'Could not initialize the x64 compiler' }
-    $dist = Join-Path $PSScriptRoot "dist/$version"
+    $dist = Join-Path $root "dist/$version"
     New-Item -ItemType Directory -Force build,$dist | Out-Null
-    & $node tools/BuildShader.mjs
+    & $node "$PSScriptRoot/BuildShader.mjs"
     if ($LASTEXITCODE) { throw 'Shader generation failed' }
     Push-Location build
     try {
-        . ../tools/PrepareObs.ps1
+        . "$PSScriptRoot/PrepareObs.ps1"
         $compile = @('/nologo','/O2','/std:c++20','/EHsc','/MD','/utf-8','/permissive-','/Zc:__cplusplus','/I.',"/I$sdk/libobs","/I$sdk/deps/w32-pthreads")
         & cl.exe @compile /LD ../src/Plugin.cpp ../src/Controls.cpp ../src/Spotify.cpp obs.lib windowsapp.lib mmdevapi.lib /link /OUT:fluidly-obs.dll /IMPLIB:fluidly-obs.lib /Brepro
         if ($LASTEXITCODE) { throw 'Plugin compilation failed' }
@@ -37,14 +38,14 @@ try {
             $bytes = [IO.File]::ReadAllBytes((Resolve-Path $file).Path)
             foreach ($encoding in [Text.Encoding]::UTF8,[Text.Encoding]::Unicode) {
                 $text = $encoding.GetString($bytes).Replace('\','/')
-                foreach ($path in $PSScriptRoot,$env:USERPROFILE) {
+                foreach ($path in $root,$env:USERPROFILE) {
                     if ($text.IndexOf($path.Replace('\','/'),[StringComparison]::OrdinalIgnoreCase) -ge 0) {
                         throw "Local path embedded in $file"
                     }
                 }
             }
         }
-        $assets = @($installer) + @( & ../tools/Package.ps1 -Dist $dist -Version $version )
+        $assets = @($installer) + @( & "$PSScriptRoot/Package.ps1" -Dist $dist -Version $version )
         if ($Test -or $Live -or $ModuleOnly) {
             & cl.exe @compile /I../src ../tests/Contract.cpp Spotify.obj obs.lib windowsapp.lib mmdevapi.lib /Fe:Contract.exe
             if ($LASTEXITCODE) { throw 'Contract test compilation failed' }

@@ -1,100 +1,214 @@
 # Fluidly for OBS
 
-[Download for OBS 33](https://github.com/VRC-Staples/Fluidly-OBS/releases/download/v0.3.0/Fluidly-OBS-0.3.0-OBS33.zip) · [Download for OBS 32](https://github.com/VRC-Staples/Fluidly-OBS/releases/download/v0.3.0/Fluidly-OBS-0.3.0-OBS32.zip) · [All downloads](https://github.com/VRC-Staples/Fluidly-OBS/releases/tag/v0.3.0)
+Add a fluid background that reacts to Spotify, show the current title and artist, or use both.
 
-Show a fluid background that reacts to music, with the current title and artist. Use either source or both.
+[Download for OBS 33][obs33] · [Download for OBS 32][obs32] · [Starter scene][starter] · [All downloads][release]
 
-Windows 11 x64 · OBS Studio 32 or 33 x64 · Browser Source and Text (GDI+) enabled
+![Orion Veil in OBS with a white track title and lavender artist name over purple swirls](docs/images/orion-veil.png)
+
+[Install](#install) · [Set up a scene](#set-up-a-scene) · [Recreate this look](#recreate-this-look) · [Troubleshooting](#troubleshooting)
 
 ## Install
 
-Use the version in the OBS title bar. For portable OBS, use the [portable instructions](#portable-obs) instead.
+Windows 11 x64 · OBS Studio 32 or 33 x64 · Browser Source and Text (GDI+) enabled
 
-1. Close OBS.
-2. Open the ZIP for your OBS version.
-3. Copy the `fluidly-obs` folder into `%ProgramData%\obs-studio\plugins\`. Create `plugins` if needed.
-4. Start OBS.
+Choose one method. For portable OBS or the installer, skip to the matching instructions below.
 
-Windows may ask for permission to copy the folder. The plugin and installer are unsigned. If Windows blocks either file, do not disable protection.
+### Standard OBS
 
-## Start playing
+1. Find your version in the OBS title bar. Download the [OBS 33 ZIP][obs33] or [OBS 32 ZIP][obs32].
+2. Close OBS. Right-click the ZIP and select **Extract All**.
+3. In a second File Explorer window, enter `%ProgramData%\obs-studio\plugins` in the address bar. Create any missing folders.
+4. From the extracted ZIP, copy `fluidly-obs` into `plugins`. Windows may ask for administrator permission.
 
-Play music on this PC in Spotify for Windows or Spotifast. No extra login, script or audio routing is needed.
+   ![File Explorer with the fluidly-obs folder selected](docs/images/folder.png)
 
-- New scene collection: Download the [starter scene](https://github.com/VRC-Staples/Fluidly-OBS/releases/download/v0.3.0/Fluidly-Starter-Scene.json). In OBS, choose **Scene Collection → Import**. Add the JSON file and select **Import**. Switch to **Scene Collection → Fluidly Starter**.
-- Existing scene: In **Sources → +**, add **Fluidly Visualizer**. Add **Fluidly Now Playing** above it.
+Open `fluidly-obs`. Look for `data` directly inside it, not another `fluidly-obs` folder.
 
-The starter uses a separate collection. Switch back to your previous collection at any time. For a different canvas size, select both sources and choose **Transform → Fit to Screen**.
+<details>
+<summary>Portable OBS: where to extract each ZIP</summary>
 
-## Adjust the look
+Close OBS. Open the portable folder that contains `bin` and `data`.
 
-Double-click a source to open its properties.
+- OBS 33: Extract the [OBS 33 ZIP][obs33]. Copy `fluidly-obs` into `plugins` in the portable folder. Create `plugins` if needed.
+- OBS 32: Extract the [OBS 32 portable ZIP][portable32]. Merge `data` and `obs-plugins` into the portable folder beside `bin`. Keep all unrelated files.
 
-| Source | Controls |
-| --- | --- |
-| Fluidly Visualizer | Choose **Complete look** first. Then adjust the palette, physics or lighting. **Visualizer gain** changes motion, not volume. |
-| Fluidly Now Playing | Choose a font and color for each line. **Overlay size** scales both. **Preview when paused** shows sample text. |
+</details>
 
-Meters are off by default. In **Fluidly Now Playing**, select **Show audio meters** to choose colors for Bass, Mid, Treble and Labels. This works without the visualizer. If both sources show meters, Now Playing takes priority.
+<details>
+<summary>Windows installer: install without copying folders</summary>
 
-## Other ways to install
+Close OBS. Run [Windows setup][setup]. Make sure that the OBS version and destination match your installation. Select **Install**.
 
-Close OBS first. Use one installation method at a time.
+For a custom location, open PowerShell in the download folder. Use the command for your setup and replace the example path:
 
-### Portable OBS
+```powershell
+.\Fluidly-OBS-0.3.0-windows-x64.exe --obs-root "D:\Apps\obs-studio"
+```
 
-| Version | Copy from the ZIP | Destination |
-| --- | --- | --- |
-| OBS 33 | `fluidly-obs` from the OBS 33 ZIP | `plugins` inside your portable OBS folder |
-| OBS 32 | `data` and `obs-plugins` from the [portable ZIP](https://github.com/VRC-Staples/Fluidly-OBS/releases/download/v0.3.0/Fluidly-OBS-0.3.0-OBS32-portable.zip) | Merge into the portable OBS folder beside `bin` |
+For portable OBS, use a standard account. The target folder must contain `portable_mode.txt`.
 
-### Optional installer
+```powershell
+.\Fluidly-OBS-0.3.0-windows-x64.exe --portable "D:\Portable OBS"
+```
 
-Run [Windows setup](https://github.com/VRC-Staples/Fluidly-OBS/releases/download/v0.3.0/Fluidly-OBS-0.3.0-windows-x64.exe) and select **Install**. For a custom OBS location, use `--obs-root "D:\Apps\obs-studio"`. For portable OBS, use `--portable "D:\Portable OBS"` without administrator rights. The portable folder must contain `portable_mode.txt`.
+</details>
 
-## Update or remove
+The plugin and installer are unsigned. If Windows blocks a file, keep protection on. [Compare its checksum](#verify-a-download) before you proceed.
 
-Close OBS. Before switching methods or OBS major versions, remove the old plugin with its original method. Keep your scenes and profiles.
+### Confirm the installation
 
-| Method | Update | Remove |
-| --- | --- | --- |
-| ZIP | Replace the `fluidly-obs` folder with the new one. | Remove only the `fluidly-obs` folder. |
-| OBS 32 portable ZIP | Copy the new files over the old ones. | Remove only `obs-plugins\64bit\fluidly-obs.dll` and `data\obs-plugins\fluidly-obs`. |
-| Installer | Run the new installer and select **Update**. | Run setup again and select **Remove**. |
+Start OBS. Open **Tools → Plugin Manager → Installed**. Make sure that **Fluidly for OBS** is enabled. OBS 32 shows a checkbox instead of a switch.
+
+![Fluidly for OBS enabled in the Installed tab of OBS 33 Plugin Manager](docs/images/plugin-manager.png)
+
+## Set up a scene
+
+Play a track in Spotify for Windows or Spotifast **on this PC**. Fluidly uses the active player without a separate login. It does not add music to the OBS mixer.
+
+### Start with a new collection
+
+The starter adds both sources to a separate 1920 × 1080 collection. It does not replace your scenes.
+
+1. Download [Fluidly-Starter-Scene.json][starter]. The scene file does not install the plugin.
+2. In OBS, choose **Scene Collection → Import**. Select **Browse** and open the JSON file.
+3. Make sure that **Fluidly Starter** is checked. Select **Import**.
+
+   ![Checked Fluidly Starter row in Import Scene Collection](docs/images/import.png)
+
+4. Choose **Scene Collection → Fluidly Starter**. Importing the file does not switch collections.
+
+The title and artist appear at the lower left. The background moves with the music. To go back, choose your previous collection from **Scene Collection**.
+
+<details>
+<summary>Use an existing scene instead</summary>
+
+1. Open the scene. Under **Sources**, select **+**.
+2. Choose **Fluidly Visualizer**. Select **Add a new Fluidly Visualizer**, then **OK**.
+3. Repeat for **Fluidly Now Playing**. Keep it above the visualizer so the text stays visible.
+
+![Add Source with Fluidly Visualizer selected and the Add a new Fluidly Visualizer button](docs/images/add-source.png)
+
+For text only, add **Fluidly Now Playing**. For a background only, add **Fluidly Visualizer**.
+
+</details>
+
+![Sources in order: Fluidly Now Playing above Fluidly Visualizer](docs/images/sources.png)
+
+If the canvas size differs, select both sources. Right-click the selection and choose **Transform → Fit to Screen**.
+
+## Recreate this look
+
+Double-click **Fluidly Visualizer** in Sources. Under **Presets**, set **Complete look** to **Orion Veil**. Leave **Palette**, **Physics** and **Lighting** on **Follow look**. Select **OK**.
+
+![Visualizer presets with Orion Veil selected and all three overrides set to Follow look](docs/images/presets.png)
+
+Double-click **Fluidly Now Playing**. Under **Track**, use **Select font** and **Select color** for each line:
+
+| Line | Font | Size | Color |
+| --- | --- | ---: | --- |
+| Title | Inter Bold | 88 | `#FFFFFF` |
+| Artist | Inter Bold | 50 | `#EDC9FF` |
+
+![Track properties with Inter Bold, white title text and lavender artist text](docs/images/track.png)
+
+For Inter Bold, choose **Inter** under **Font** and **Bold** under **Font style**. If Inter is not installed, use any local font. Select **OK** to save.
+
+**Overlay size (%)** scales both lines together. Use **Preview when paused** to position the text without playback.
+
+<details>
+<summary>Try a darker background: Blue Torch</summary>
+
+Change **Complete look** to **Blue Torch**. The text settings stay the same.
+
+![Blue Torch with pale blue wisps on black and the same Inter Bold overlay](docs/images/blue-torch.png)
+
+</details>
+
+### Show the audio meters
+
+In **Fluidly Now Playing**, turn on **Show audio meters**. Choose a color for each bar and one for all labels. Select **OK**.
+
+![Show audio meters enabled above the Bass, Mid, Treble and Labels color controls](docs/images/meters.png)
+
+Meters are off by default. They work without the visualizer. If both sources show meters, Now Playing takes priority.
+
+![Bass, Mid and Treble bars during local playback](docs/images/levels.png)
 
 ## Troubleshooting
 
 | Problem | What to do |
 | --- | --- |
-| Missing sources | Restart OBS outside Safe Mode. Open **Tools → Plugin Manager**. Make sure `fluidly-obs` is enabled and the folder is not nested twice. |
-| No title | Resume local playback. Pause other players. Browser playback and Spotify Connect on another device are not supported. |
-| No motion | Enable **Audio reactive** in the visualizer. Use **Show audio meters** in Now Playing to test the signal. Protected audio can leave the meters empty. |
-| Black or slow preview | Enable browser hardware acceleration in OBS. Try a lower performance profile. The fluid can fade during silence. |
+| No Fluidly sources | Restart OBS outside Safe Mode. Check the ZIP version, folder path and [Plugin Manager](#confirm-the-installation). |
+| No title | Resume playback on this PC. Pause other players. Browser playback and Spotify Connect on another device do not work. |
+| Hidden text | Drag **Fluidly Now Playing** above **Fluidly Visualizer** in Sources. |
+| No motion | [Show the meters](#show-the-audio-meters). If they move, enable **Audio reactive** and raise **Visualizer gain (%)**. Gain changes motion, not volume. |
+| Empty meters | Confirm local playback. Protected audio can prevent analysis. |
+| Black or slow preview | Enable browser hardware acceleration in OBS. Try a lower **Fluid quality** under **Performance**. The fluid can fade during silence. |
+
+## Update or remove
+
+Close OBS first. Keep your scenes and profiles. Before you switch install methods or move between OBS 32 and 33, remove the old plugin with its original method.
+
+<details>
+<summary>ZIP and installer instructions</summary>
+
+| Method | Update | Remove |
+| --- | --- | --- |
+| Standard ZIP or OBS 33 portable | Replace the installed `fluidly-obs` folder with the new one. | Delete only the `fluidly-obs` folder. |
+| OBS 32 portable ZIP | Merge the new files into the portable folder. | Delete only `obs-plugins\64bit\fluidly-obs.dll` and `data\obs-plugins\fluidly-obs`. |
+| Windows installer | Run the new installer and select **Update**. | Run setup again and select **Remove**. |
+
+If you used `--obs-root` or `--portable`, use the same option and path again. After switching OBS versions, run setup again and select **Install**.
+
+</details>
+
+## Verify a download
+
+In the download folder, open PowerShell. Replace the example filename with your download:
+
+```powershell
+Get-FileHash .\Fluidly-OBS-0.3.0-OBS33.zip -Algorithm SHA256
+```
+
+Compare the hash with the entry for that file in [SHA256SUMS.txt][checksums]. If they differ, do not use the file.
 
 ## Privacy and audio
 
-Fluidly reads Windows media details and analyzes the active player's audio locally. Visible titles appear in recordings and streams. Neither source sends music to the mixer. Review Desktop Audio before sharing.
+Fluidly reads track details and analyzes audio locally. Visible titles appear in recordings and streams. Before sharing, review **Desktop Audio** and other audio sources in OBS.
 
 Fluidly grants no music or broadcast rights. See [Spotify terms](https://www.spotify.com/legal/end-user-agreement/) and [developer policy](https://developer.spotify.com/policy). This project is independent of Spotify and OBS.
 
 <details>
-<summary>Checksums and developer builds</summary>
+<summary>Build and test from source</summary>
 
-Compare `Get-FileHash .\filename.zip` in PowerShell with `SHA256SUMS.txt` from the same release. The source ZIP is for developers, not installation.
+The source ZIP is for developers. On Windows 11 x64, install Visual Studio 2022 C++ Build Tools, a Windows 11 SDK and Node.js 22. From the repository root, run this command in PowerShell:
 
-On Windows 11 x64, install Visual Studio 2022 C++ Build Tools, a Windows 11 SDK and Node.js 22. From the source folder, run `.\Build.ps1` in PowerShell. Packages go to `dist\<version>`. The build downloads pinned OBS headers and binaries.
+```powershell
+.\tools\Build.ps1
+```
 
-Close OBS before local tests. Use a standard account. Test copies under `build` are disposable.
+The build downloads pinned OBS headers and binaries. It uses `build` for temporary files and writes packages to `dist\<version>`.
+
+Close OBS before local tests. Use a standard account. The portable copies under `build` are disposable.
 
 | Flag | Purpose |
 | --- | --- |
 | `-Test` | Test portable setup and ZIPs with OBS 32.2.2 and 33.1.0. |
 | `-Live` | Also test track details and spectrum changes during local playback. |
-| `-ModuleOnly` | Test the packages without running setup. |
-| `-Release` | Include the source from the current Git commit. Use a clean release checkout. |
+| `-ModuleOnly` | Test packages without running setup. |
+| `-Release` | Include source from the current Git commit. Use a clean checkout. |
 
-For a release, update `VERSION`, download links and the changelog. Test scene import, playback, pause, font changes and restart on both versions. A matching `v<version>` tag builds the release files in GitHub Actions without publishing them.
+For a release, update `VERSION`, the download links and the changelog. Test scene import, playback, pause, font changes and restart on both versions. A matching `v<version>` tag builds the release files in GitHub Actions without publishing them.
 
 </details>
 
 [Changelog](CHANGELOG.md) · [GPL-2.0-or-later](LICENSE) · [Third-party notices](NOTICE.md)
+
+[obs33]: https://github.com/VRC-Staples/Fluidly-OBS/releases/download/v0.3.0/Fluidly-OBS-0.3.0-OBS33.zip
+[obs32]: https://github.com/VRC-Staples/Fluidly-OBS/releases/download/v0.3.0/Fluidly-OBS-0.3.0-OBS32.zip
+[portable32]: https://github.com/VRC-Staples/Fluidly-OBS/releases/download/v0.3.0/Fluidly-OBS-0.3.0-OBS32-portable.zip
+[starter]: https://github.com/VRC-Staples/Fluidly-OBS/releases/download/v0.3.0/Fluidly-Starter-Scene.json
+[setup]: https://github.com/VRC-Staples/Fluidly-OBS/releases/download/v0.3.0/Fluidly-OBS-0.3.0-windows-x64.exe
+[checksums]: https://github.com/VRC-Staples/Fluidly-OBS/releases/download/v0.3.0/SHA256SUMS.txt
+[release]: https://github.com/VRC-Staples/Fluidly-OBS/releases/tag/v0.3.0

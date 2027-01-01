@@ -3,7 +3,7 @@ import {runInNewContext} from 'node:vm';
 
 const local = path => new URL(path, import.meta.url);
 const html = readFileSync(local('../shader/Fluidlyv0.8.0.html'), 'utf8');
-const adapter = readFileSync(local('FluidlyHost.js'), 'utf8');
+const adapter = readFileSync(local('../shader/FluidlyHost.js'), 'utf8');
 // Evaluate only the versioned, local shader's data declarations, not its browser code.
 const start = html.indexOf('const themes = [');
 const end = html.indexOf('const live = {};', start);

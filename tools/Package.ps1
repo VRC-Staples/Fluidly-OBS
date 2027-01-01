@@ -22,5 +22,5 @@ New-PluginArchive 'OBS33' 'fluidly-obs' 'fluidly-obs/data'
 New-PluginArchive 'OBS32' 'fluidly-obs/bin/64bit' 'fluidly-obs/data'
 New-PluginArchive 'OBS32-portable' 'obs-plugins/64bit' 'data/obs-plugins/fluidly-obs'
 $scene = 'Fluidly-Starter-Scene.json'
-Copy-Item -LiteralPath "../$scene" -Destination $Dist -Force
+Copy-Item -LiteralPath "$PSScriptRoot/../scenes/$scene" -Destination $Dist -Force
 $scene
