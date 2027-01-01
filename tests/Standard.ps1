@@ -16,14 +16,14 @@ $guest = {
     function Invoke-Setup($major, $action, $expected, $step, $exe = 'setup.exe') {
         $argsLine = "--silent --$action"
         if ($major) { $argsLine += " --obs-root C:\OBS$major" }
-        $proc = Start-Process "$PSScriptRoot\$exe" -ArgumentList $argsLine -PassThru -Wait
+        $proc = Start-Process "C:\Fixture\$exe" -ArgumentList $argsLine -PassThru -Wait
         if ($proc.ExitCode -ne $expected) { exit ($step * 10 + $proc.ExitCode) }
     }
-    foreach ($major in 32,33) { Copy-Item "$PSScriptRoot\OBS$major" "C:\OBS$major" -Recurse }
-    if (Test-Path "$PSScriptRoot\previous.exe") { Invoke-Setup 32 install 0 1 previous.exe }
+    foreach ($major in 32,33) { Copy-Item "C:\Fixture\OBS$major" "C:\OBS$major" -Recurse }
+    if (Test-Path 'C:\Fixture\previous.exe') { Invoke-Setup 32 install 0 1 previous.exe }
     Invoke-Setup 32 install 0 2
     if (!(Test-Path $bin32) -or !(Test-Path $receipt)) { exit 92 }
-    $version = [Reflection.AssemblyName]::GetAssemblyName("$PSScriptRoot\setup.exe").Version
+    $version = [Reflection.AssemblyName]::GetAssemblyName('C:\Fixture\setup.exe').Version
     if ((Get-Content $receipt)[1] -ne $version.ToString()) { exit 97 }
     Set-Content $other 'keep'
     Set-Content "$target\data\custom.txt" 'keep'
@@ -49,7 +49,6 @@ $started = $false
 try {
     Copy-Item -LiteralPath $Setup -Destination "$fixture\setup.exe"
     if ($PreviousSetup) { Copy-Item -LiteralPath $PreviousSetup -Destination "$fixture\previous.exe" }
-    Set-Content "$fixture\test.ps1" $guest.ToString() -Encoding ascii
     foreach ($version in '32.2.2','33.1.0') {
         $major = $version.Split('.')[0]
         $files = @('bin\64bit\obs64.exe')
@@ -67,10 +66,13 @@ try {
     $started = $true
     wsb.exe share --id $id --host-path $fixture.FullName --sandbox-path C:\Fixture
     if ($LASTEXITCODE) { throw 'Could not share the read-only test input.' }
-    wsb.exe exec --id $id --run-as System --command 'powershell.exe -NoProfile -NonInteractive -File C:\Fixture\test.ps1'
-    if ($LASTEXITCODE) { throw "Standard setup failed in Windows Sandbox: $LASTEXITCODE" }
+    # Pass the command block intact through both command-line parsers.
+    $command = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($guest.ToString()))
+    $result = wsb.exe exec --id $id --run-as System --raw --command "powershell.exe -NoProfile -NonInteractive -EncodedCommand $command" | ConvertFrom-Json
+    # wsb itself returns success even when the guest process failed.
+    if ($LASTEXITCODE -or $result.ExitCode -ne 0) { throw "Standard setup failed in Windows Sandbox: $($result.ExitCode)" }
     Write-Host 'PASS: elevated ProgramData install, update, migration, removal without OBS and unrelated file retention'
 } finally {
     if ($started) { wsb.exe stop --id $id }
-    Remove-Item -LiteralPath $fixture.FullName -Recurse -Force
+    [IO.Directory]::Delete($fixture.FullName, $true)
 }
