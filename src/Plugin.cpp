@@ -3,6 +3,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstring>
+#include <mutex>
 #include <stdexcept>
 #include <obs-module.h>
 #include <graphics/vec4.h>
@@ -54,7 +55,7 @@ struct Meter {
         if (!labels) {
             auto font = settings();
             obs_data_set_string(font.get(), "face", "Segoe UI Semibold");
-            obs_data_set_int(font.get(), "size", 24);
+            obs_data_set_int(font.get(), "size", 32);
             obs_data_set_obj(style.get(), "font", font.get());
             obs_data_set_string(style.get(), "text", "Bass\nMid\nTreble");
             labels = makeChild("text_gdiplus", style.get());
@@ -92,10 +93,11 @@ struct Meter {
         rect(1460, 54, 383, 138, 0xff201007);
         for (size_t i = 0; i < 3; ++i)
             rect(1579, 81 + i * 36.f, int(widths[i] + .5f), 12, colors[i] | 0xff000000);
-        if (auto h = obs_source_get_height(labels.get())) {
+        auto w = obs_source_get_width(labels.get()), h = obs_source_get_height(labels.get());
+        if (w && h) {
             gs_matrix_push();
             gs_matrix_translate3f(1484, 69, 0);
-            gs_matrix_scale3f(1, 108.f / h, 1);
+            gs_matrix_scale3f(std::min(85.f / w, 108.f / h), 108.f / h, 1);
             obs_source_video_render(labels.get());
             gs_matrix_pop();
         }
@@ -107,6 +109,7 @@ struct Source {
     const bool visual;
     bool visible = false;
     std::unique_ptr<Meter> meter;
+    std::mutex childMutex;
     std::shared_ptr<fluidly::Media> media = fluidly::Media::acquire();
     fluidly::Snapshot cursor;
 
@@ -130,24 +133,38 @@ struct Source {
     {
         update(s);
         const bool enabled = obs_data_get_bool(s, "showMeter");
-        const bool toggled = enabled != bool(meter);
-        if (enabled) {
-            if (!meter) {
-                auto next = std::make_unique<Meter>();
-                next->style(s, visual);
-                obs_source_add_active_child(owner, next->labels.get());
-                meter = std::move(next);
-            } else {
-                meter->style(s, visual);
-            }
-        } else if (meter) {
-            obs_source_remove_active_child(owner, meter->labels.get());
-            meter.reset();
+        if (enabled == bool(meter)) {
+            if (meter) meter->style(s, visual);
+            return;
         }
-        if (toggled && visible) {
+        std::unique_ptr<Meter> next;
+        if (enabled) {
+            next = std::make_unique<Meter>();
+            next->style(s, visual);
+            obs_source_add_active_child(owner, next->labels.get());
+        } else {
+            obs_source_remove_active_child(owner, meter->labels.get());
+        }
+        {
+            std::lock_guard lock(childMutex);
+            meter.swap(next);
+        }
+        if (visible) {
             media->subscribe(fluidly::Feed::Meters, enabled);
             ++meterRevision;
         }
+    }
+
+    // OBS can enumerate children off the video thread during a scene change.
+    // Retain the label across the callback without holding our lock in OBS.
+    void enumerateMeter(obs_source_enum_proc_t visit, void *param)
+    {
+        Child labels(nullptr, obs_source_release);
+        {
+            std::lock_guard lock(childMutex);
+            if (meter) labels.reset(obs_source_get_ref(meter->labels.get()));
+        }
+        if (labels) visit(owner, labels.get(), param);
     }
 
     // Only suppress the older Visualizer meter in a scene with an enabled overlay.
@@ -363,7 +380,7 @@ obs_source_info input(const char *id)
     info.enum_active_sources = [](void *p, obs_source_enum_proc_t visit, void *param) {
         auto &source = *static_cast<Source *>(p);
         source.enumerate(visit, param);
-        if (source.meter) visit(source.owner, source.meter->labels.get(), param);
+        source.enumerateMeter(visit, param);
     };
     return info;
 }
