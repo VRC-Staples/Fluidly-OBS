@@ -7,16 +7,19 @@
 namespace fluidly::media {
 
 using Tick = uint64_t;
-enum class Player { Spotify, Spotifast, None };
-inline constexpr std::array players{Player::Spotify, Player::Spotifast};
+enum class Player { Spotify, Spotifast, Other, None };
+inline constexpr std::array players{Player::Spotify, Player::Spotifast, Player::Other};
+template<class T> using Slots = std::array<T, players.size()>;
+constexpr Slots<bool> allPlayers{true, true, true};
 inline size_t index(Player player) { return static_cast<size_t>(player); }
 
 struct Playback {
-    std::array<uint64_t, 2> sessions{}; // Nonzero only while that session is playing.
+    Slots<uint64_t> sessions{}; // Nonzero only while that session is playing.
     Player preferred = Player::None;
+    const wchar_t* otherExe = nullptr; // Static, known music player only.
 
     uint64_t session(Player player) const { return player == Player::None ? 0 : sessions[index(player)]; }
-    Player choose(const std::array<bool, 2>& eligible) const {
+    Player choose(const Slots<bool>& eligible) const {
         if (session(preferred) && eligible[index(preferred)]) return preferred;
         for (auto player : players)
             if (session(player) && eligible[index(player)]) return player;
@@ -50,8 +53,8 @@ class Selection {
     uint64_t session = 0;
     Tick holdUntil = 0;
 public:
-    Player choose(const Playback& playback, const std::array<Probe, 2>& probes, Tick now) {
-        std::array<bool, 2> eligible{}, steady{};
+    Player choose(const Playback& playback, const Slots<Probe>& probes, Tick now) {
+        Slots<bool> eligible{}, steady{};
         for (size_t i = 0; i < probes.size(); ++i) {
             eligible[i] = !probes[i].missing;
             steady[i] = eligible[i] && probes[i].signal.steady(now);
@@ -118,7 +121,7 @@ class State {
         ++latest.track;
     }
     void refreshTarget(bool replacedProcess = false) {
-        const auto player = !demand().metadata ? Player::None : audioOwner ? *audioOwner : playback.choose({true, true});
+        const auto player = !demand().metadata ? Player::None : audioOwner ? *audioOwner : playback.choose(allPlayers);
         const auto session = playback.session(player);
         if (target.player == player && target.session == session && !(session && replacedProcess)) return;
         target = {player, session, target.epoch + 1};
@@ -146,6 +149,7 @@ public:
             ++watchEpoch;
             playback = {};
             playbackError = 0;
+            setTrack({}, {});
         }
         refreshTarget();
     }
@@ -161,6 +165,9 @@ public:
         playback = next;
         playbackError = error;
         refreshTarget();
+    }
+    void setFile(uint64_t epoch, const std::string& title, const std::string& artist) {
+        if (epoch == watchEpoch && demand().metadata) setTrack(title, artist);
     }
     void setMetadata(MetadataRequest request, std::string title, std::string artist, int32_t error = 0) {
         if (!request.session || request != target) return;

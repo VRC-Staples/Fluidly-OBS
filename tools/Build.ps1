@@ -48,18 +48,20 @@ try {
         $compile = @('/nologo','/O2','/std:c++20','/EHsc','/MD','/utf-8','/permissive-','/Zc:__cplusplus','/I.',"/I$sdk/libobs","/I$sdk/deps/w32-pthreads")
         $installer = "Fluidly-OBS-$version-windows-x64.exe"
         $setup = Join-Path $dist $installer
+        $mediaSources = @('../src/WindowsMedia.cpp','../src/Endpoint.cpp','../src/ObsInput.cpp','../src/TrackFile.cpp')
+        $libs = @('obs.lib','windowsapp.lib','mmdevapi.lib','ole32.lib','uuid.lib','propsys.lib')
         if ($VerifyDir) {
             # Only the test harness is local. The module and installer come from CI.
-            $media = '../src/Spotify.cpp'
+            $media = $mediaSources
         } else {
             New-Item -ItemType Directory -Force $dist | Out-Null
-            & cl.exe @compile /LD ../src/Plugin.cpp ../src/Controls.cpp ../src/Spotify.cpp obs.lib windowsapp.lib mmdevapi.lib /link /OUT:fluidly-obs.dll /IMPLIB:fluidly-obs.lib /Brepro
+            & cl.exe @compile /MP /LD ../src/Plugin.cpp ../src/Controls.cpp ../src/InputControls.cpp @mediaSources @libs /link /OUT:fluidly-obs.dll /IMPLIB:fluidly-obs.lib /Brepro
             if ($LASTEXITCODE) { throw 'Plugin compilation failed' }
-            $media = 'Spotify.obj'
+            $media = $mediaSources | ForEach-Object { [IO.Path]::GetFileNameWithoutExtension($_) + '.obj' }
             $assets = @($installer) + @( & "$PSScriptRoot/Package.ps1" -Dist $dist -Version $version -Setup $setup )
         }
         if ($Test -or $Live -or $ModuleOnly) {
-            & cl.exe @compile /I../src ../tests/Contract.cpp $media obs.lib windowsapp.lib mmdevapi.lib /Fe:Contract.exe
+            & cl.exe @compile /MP /I../src ../tests/Contract.cpp @media @libs /Fe:Contract.exe
             if ($LASTEXITCODE) { throw 'Contract test compilation failed' }
             foreach ($major in 32,33) {
                 $portable = Expand-PortableObs $major

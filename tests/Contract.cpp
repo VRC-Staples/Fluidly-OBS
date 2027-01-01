@@ -11,6 +11,9 @@
 #define CHECK(expr) do { if (!(expr)) { std::fprintf(stderr, "Failed: %s (line %d)\n", #expr, __LINE__); return 1; } } while (false)
 
 #include "MediaCases.h"
+#include "RoutingCases.h"
+#include "ObsInputCases.h"
+#include "TrackFileCases.h"
 
 int main(int argc, char **argv)
 {
@@ -25,6 +28,7 @@ int main(int argc, char **argv)
     auto *visual = obs_get_source_properties("fluidly_visualizer");
     auto *s = obs_get_source_defaults("fluidly_visualizer");
     CHECK(visual && s);
+    CHECK(inputPropertiesCases(visual, s, true) == 0);
     CHECK(!obs_data_get_bool(s, "showMeter"));
     CHECK(obs_data_get_bool(s, "audioReact"));
     auto select = [&](const char *key, int index) {
@@ -56,6 +60,7 @@ int main(int argc, char **argv)
     auto *toggle = obs_properties_get(overlay, "showMeter");
     auto *colors = obs_properties_get(overlay, "meter_colors");
     CHECK(style && toggle && colors && !obs_data_get_bool(style, "showMeter"));
+    CHECK(inputPropertiesCases(overlay, style, false) == 0);
     auto *title = obs_data_get_obj(style, "title_font");
     auto *artist = obs_data_get_obj(style, "artist_font");
     CHECK(title && artist);
@@ -76,8 +81,12 @@ int main(int argc, char **argv)
     }
     obs_data_release(style);
     obs_properties_destroy(overlay);
+    CHECK(obsInputCases() == 0);
     obs_shutdown();
     mediaCases();
+    CHECK(routingCases() == 0);
+    CHECK(trackFileCases() == 0);
+    std::puts("PASS: input switching, browser privacy, simultaneous routes, missing metadata, OBS audio and local files");
     // Single-channel test signals catch swapped ranges and missed stereo channels.
     Spectrum analyzer;
     std::array<float, 3> levels{};
@@ -98,9 +107,8 @@ int main(int argc, char **argv)
     if (argc == 4 && std::string_view(argv[3]) == "--live") {
         auto media = fluidly::Media::acquire();
         fluidly::Snapshot track, spectrum, second;
-        fluidly::Subscriptions overlayDemand, visualDemand;
-        overlayDemand.set(*media, true, false, false, true);
-        visualDemand.set(*media, true, true, false, false);
+        fluidly::Subscription overlayDemand, visualDemand;
+        overlayDemand.set({}, false, true, true);
         bool metered = false;
         for (int i = 0; i < 100 && !metered; ++i) {
             std::this_thread::sleep_for(std::chrono::milliseconds(30));
@@ -108,7 +116,7 @@ int main(int argc, char **argv)
             metered = !track.title.empty() && *std::max_element(track.levels.begin(), track.levels.end()) > 0;
         }
         CHECK(metered && track.bands.empty());
-        visualDemand.set(*media, true, true, true, false);
+        visualDemand.set({}, true, false, false);
         int changes = 0;
         std::string last;
         for (int i = 0; i < 100; ++i) {
@@ -122,8 +130,8 @@ int main(int argc, char **argv)
         CHECK(!track.title.empty() && !track.artist.empty() && !track.error);
         CHECK(changes > 2 && media->read(second, true) && !second.bands.empty());
         // Stop visual reaction while the independent text overlay stays visible.
-        visualDemand.set(*media, true, true, false, false);
-        overlayDemand.set(*media, true, false, false, false);
+        visualDemand.set({}, false, false, false);
+        overlayDemand.set({}, false, true, false);
         media->read(spectrum, true);
         // Metadata-only mode follows the Windows session, which may differ
         // from the previously audible player when both apps mirror a track.
@@ -134,8 +142,8 @@ int main(int argc, char **argv)
         }
         CHECK(spectrum.bands.empty() && !track.title.empty());
         CHECK((track.levels == std::array<float, 3>{}));
-        overlayDemand.set(*media, false, false, false, false);
-        visualDemand.set(*media, true, true, true, false);
+        overlayDemand.set({}, false, false, false);
+        visualDemand.set({}, true, false, false);
         media->read(track, false);
         CHECK(track.title.empty() && track.artist.empty());
         for (int i = 0; i < 100 && spectrum.bands.empty(); ++i) {
@@ -143,7 +151,7 @@ int main(int argc, char **argv)
             media->read(spectrum, true);
         }
         CHECK(!spectrum.bands.empty());
-        visualDemand.set(*media, false, true, true, false);
+        visualDemand.set({}, false, false, false);
         std::printf("PASS: active track, artist and %d changing spectrum frames; independent cursors\n", changes);
     }
 }

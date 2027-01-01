@@ -8,6 +8,8 @@
 #include <util/platform.h>
 #include "Controls.h"
 #include "Media.h"
+#include "InputControls.h"
+#include <atomic>
 
 OBS_DECLARE_MODULE()
 OBS_MODULE_AUTHOR("Fluidly contributors")
@@ -100,26 +102,65 @@ struct Meter {
     }
 };
 
+// Source callbacks run on the video thread except destruction. Publish only
+// visible routes, never track text. A UUID link survives OBS source renames.
+struct ActiveInputs {
+    std::mutex lock;
+    fluidly::Visualizers routes;
+    std::atomic_uint64_t revision{1};
+
+    void publish(const std::string& id, const fluidly::Route* route) {
+        std::lock_guard guard(lock);
+        if (route) {
+            auto it = routes.find(id);
+            if (it != routes.end() && it->second == *route) return;
+            routes[id] = *route;
+        } else if (!routes.erase(id)) return;
+        ++revision;
+    }
+} inputs;
+
 struct Source {
     obs_source_t *owner;
     const bool visual;
     bool visible = false, reactive = false;
-    fluidly::Subscriptions subscriptions;
+    fluidly::Subscription audio, metadata;
     std::unique_ptr<Meter> meter;
     std::mutex childMutex;
-    std::shared_ptr<fluidly::Media> media = fluidly::Media::acquire();
-    fluidly::Snapshot cursor;
+    const std::string uuid;
+    std::string linked;
+    fluidly::Route route, track;
+    uint64_t revision = 0;
+    bool redraw = true;
 
-    Source(obs_source_t *parent, bool isVisual) : owner(parent), visual(isVisual) {}
-    virtual ~Source() { show(false); }
+    Source(obs_source_t *parent, bool isVisual) : owner(parent), visual(isVisual), uuid(obs_source_get_uuid(parent)) {}
+    virtual ~Source() { if (visual) inputs.publish(uuid, nullptr); }
     virtual void update(obs_data_t *) = 0;
     virtual void render() = 0;
     virtual void tick(float seconds, bool changed) = 0;
     virtual void enumerate(obs_source_enum_proc_t visit, void *param) = 0;
+    void bind()
+    {
+        if (visual) {
+            inputs.publish(uuid, visible ? &route : nullptr);
+        } else if (visible) {
+            std::lock_guard guard(inputs.lock);
+            route = fluidly::follow(inputs.routes, linked);
+            revision = inputs.revision;
+        }
+        if (audio.set(route, visible && reactive, false, visible && bool(meter)) && meter)
+            std::fill_n(meter->widths, 3, 0.f);
+        if (!visual) {
+            const auto& text = track.mode == "follow" ? route : track;
+            // Audio capture alone is never consent to show a browser title.
+            redraw |= metadata.set(text, false, visible && text.hasTrack(), false);
+        }
+    }
     void show(bool value)
     {
         visible = value;
-        subscriptions.set(*media, visible, visual, reactive, bool(meter));
+        redraw = true;
+        bind();
     }
     void configure(obs_data_t *s)
     {
@@ -140,7 +181,13 @@ struct Source {
             meter->style(s, visual);
         }
         reactive = visual && obs_data_get_bool(s, "audioReact");
-        subscriptions.set(*media, visible, visual, reactive, enabled);
+        if (visual) route = fluidly::audioRoute(s);
+        else {
+            linked = obs_data_get_string(s, "visualizer_uuid");
+            track = fluidly::trackRoute(s);
+        }
+        bind();
+        redraw = true;
     }
 
     // OBS can enumerate children off the video thread during a scene change.
@@ -158,13 +205,19 @@ struct Source {
     void poll(float seconds)
     {
         if (!visible) return;
-        auto previous = cursor.error;
-        const auto frame = cursor.frame;
-        bool changed = (!visual || reactive || meter) && media->read(cursor, visual);
-        if (meter) meter->tick(seconds, cursor, frame != cursor.frame);
-        if (cursor.error && previous != cursor.error)
-            blog(LOG_WARNING, "[Fluidly] Windows media session or process input unavailable: 0x%08x", unsigned(cursor.error));
-        tick(seconds, changed);
+        if (!visual && revision != inputs.revision) bind();
+        const auto read = [](fluidly::Subscription& input) {
+            const auto previous = input.cursor.error;
+            const bool changed = input.read();
+            if (input.cursor.error && previous != input.cursor.error)
+                blog(LOG_WARNING, "[Fluidly] Input unavailable: 0x%08x", unsigned(input.cursor.error));
+            return changed;
+        };
+        const bool frame = read(audio);
+        if (meter) meter->tick(seconds, audio.cursor, frame);
+        const bool changed = visual ? frame : read(metadata);
+        tick(seconds, changed || redraw);
+        redraw = false;
     }
 };
 
@@ -197,7 +250,11 @@ struct Visualizer final : Source {
     ~Visualizer() override { calldata_free(&event); }
     void update(obs_data_t *s) override
     {
-        options = obs_data_get_json_with_defaults(s);
+        // Browser events need shader settings, not saved audio targets.
+        Data shader(obs_data_create_from_json(obs_data_get_json_with_defaults(s)), obs_data_release);
+        for (auto key : {"audio_source", "application", "input_uuid", "output_device"})
+            obs_data_erase(shader.get(), key);
+        options = obs_data_get_json(shader.get());
         resend = 0;
     }
     void send(const char *name, const std::string &payload)
@@ -217,7 +274,7 @@ struct Visualizer final : Source {
             send("fluidlySettings", options);
             resend = 1;
         }
-        if (reactive && changed && !cursor.bands.empty()) send("fluidlySpectrum", cursor.bands);
+        if (reactive && changed && !audio.cursor.bands.empty()) send("fluidlySpectrum", audio.cursor.bands);
     }
     void render() override { obs_source_video_render(browser.get()); }
     void enumerate(obs_source_enum_proc_t visit, void *param) override { visit(owner, browser.get(), param); }
@@ -270,6 +327,8 @@ struct Overlay final : Source {
     Line title, artist;
     float scale = 1;
     bool preview = false;
+    fluidly::Track manual, displayed;
+    std::string fallback, custom;
     explicit Overlay(obs_source_t *parent) : Source(parent, false) {}
     void update(obs_data_t *s) override
     {
@@ -277,20 +336,26 @@ struct Overlay final : Source {
         artist.font(s, "artist_font", "artist_color");
         scale = float(obs_data_get_int(s, "overlay_scale")) / 100;
         preview = obs_data_get_bool(s, "preview");
-        populate();
+        manual = {obs_data_get_string(s, "manual_title"), obs_data_get_string(s, "manual_artist")};
+        fallback = obs_data_get_string(s, "missing_track");
+        custom = obs_data_get_string(s, "fallback_text");
     }
     void populate()
     {
-        bool sample = preview && cursor.title.empty();
-        title.set(sample ? "Fluidly" : cursor.title);
-        artist.set(sample ? "Layout preview" : cursor.artist);
+        const auto& cursor = metadata.cursor;
+        auto value = track.mode == "manual" ? manual : fluidly::Track{cursor.title, cursor.artist};
+        auto next = fluidly::displayTrack(std::move(value), fallback, custom, preview);
+        if (displayed == next) return;
+        displayed = std::move(next);
+        title.set(displayed.title);
+        artist.set(displayed.artist);
     }
     void tick(float, bool changed) override { if (changed) populate(); }
     void render() override
     {
-        if (cursor.title.empty() && !preview) return;
+        if (redraw || displayed.title.empty()) return;
         float bottom = 1080 - textInset;
-        if (!cursor.artist.empty() || (preview && cursor.title.empty()))
+        if (!displayed.artist.empty())
             bottom -= artist.draw(bottom, scale);
         title.draw(bottom, scale);
     }
@@ -364,6 +429,7 @@ bool obs_module_load()
     overlay.get_name = [](void *) { return "Fluidly Now Playing"; };
     overlay.create = create<Overlay>;
     overlay.get_defaults = [](obs_data_t *s) {
+        fluidly::inputDefaults(s, false);
         fontDefault(s, "title_font", "Segoe UI", 44, OBS_FONT_BOLD);
         fontDefault(s, "artist_font", "Segoe UI Semibold", 25, 0);
         obs_data_set_default_int(s, "overlay_scale", 100);
@@ -373,8 +439,10 @@ bool obs_module_load()
         obs_data_set_default_int(s, "label_color", 0xffffffff);
         for (size_t i = 0; i < 3; ++i) obs_data_set_default_int(s, barKeys[i], barDefaults[i]);
     };
-    overlay.get_properties = [](void *) {
+    overlay.get_properties = [](void *p) {
         auto props = obs_properties_create();
+        Data current(p ? obs_source_get_settings(static_cast<Source *>(p)->owner) : nullptr, obs_data_release);
+        fluidly::inputProperties(props, current.get(), false);
         auto text = obs_properties_create();
         obs_properties_add_font(text, "title_font", "Title font and size");
         obs_properties_add_color(text, "title_color", "Title color");
@@ -394,6 +462,8 @@ bool obs_module_load()
             const bool enabled = obs_data_get_bool(s, "showMeter");
             if (obs_property_visible(group) == enabled) return false;
             obs_property_set_visible(group, enabled);
+            obs_property_set_visible(obs_properties_get(root, "visualizer_uuid"),
+                enabled || std::string_view(obs_data_get_string(s, "track_source")) == "follow");
             return true;
         });
         return props;

@@ -1,6 +1,14 @@
 # Changelog
 
-## 0.4.1 (unreleased)
+## 0.5.0 (unreleased)
+
+- Choose a music player, Chrome, an application, an output device or an OBS audio source.
+- Now Playing can follow a visualizer or use a separate player, browser, Windows session, manual entry or text file.
+- Choose what appears when track details are missing: nothing, the title alone or custom text.
+- Browser titles require an explicit choice. Chrome audio can include more than one tab.
+- The changes below from the private 0.4.1 build are also included.
+
+## 0.4.1 (private build)
 
 - Slow track requests no longer hold up the visualizer. Fluidly stops audio analysis when no visible source needs it.
 - Spotify and Spotifast keep a stable selection through silence.

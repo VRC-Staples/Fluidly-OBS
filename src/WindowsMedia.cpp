@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 #define NOMINMAX
 #include <windows.h>
 #include <tlhelp32.h>
@@ -13,7 +14,11 @@
 #include <thread>
 #include <vector>
 #include "Spectrum.h"
-#include "MediaState.h"
+#include "Players.h"
+#include "Endpoint.h"
+#include "ObsInput.h"
+#include "TrackFile.h"
+#include <obs.h>
 
 namespace fluidly {
 namespace {
@@ -73,22 +78,18 @@ public:
     }
 };
 
-Player sessionPlayer(const hstring& id) {
-    if (!_wcsicmp(id.c_str(), L"spotifast.exe")) return Player::Spotifast;
-    if (!_wcsicmp(id.c_str(), L"SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify") ||
-        !_wcsicmp(id.c_str(), L"Spotify.exe") || !_wcsicmp(id.c_str(), L"Spotify")) return Player::Spotify;
-    return Player::None;
-}
+using SessionsByPlayer = Slots<Session>;
 
 struct Sessions {
-    std::array<Session, 2> active{nullptr, nullptr};
-    std::array<hstring, 2> sources;
+    SessionsByPlayer active{nullptr, nullptr, nullptr};
+    Slots<hstring> sources;
     Playback playback;
     uint64_t serial = 0;
 
-    void discover(const Manager& manager) {
-        std::array<Session, 2> next{nullptr, nullptr};
-        std::array<hstring, 2> ids;
+    void discover(const Manager& manager, const Route& route) {
+        SessionsByPlayer next{nullptr, nullptr, nullptr};
+        Slots<hstring> ids;
+        unsigned matches = 0;
         Playback found;
         Session current{nullptr};
         hstring currentId;
@@ -98,22 +99,33 @@ struct Sessions {
         } catch (const hresult_error&) {
             // The global session is only a startup hint, not a playback prerequisite.
         }
-        for (const auto& session : manager.GetSessions()) {
-            try {
-                auto id = session.SourceAppUserModelId();
-                const auto player = sessionPlayer(id);
-                if (player == Player::None) continue;
-                const auto info = session.GetPlaybackInfo();
-                if (!info || info.PlaybackStatus() != Status::Playing) continue;
-                const auto i = index(player);
-                const bool preferred = session == current;
-                if (preferred || !_wcsicmp(id.c_str(), currentId.c_str())) found.preferred = player;
-                if (!next[i] || preferred || (next[i] != current && session == active[i])) {
-                    next[i] = session;
-                    ids[i] = std::move(id);
-                }
-            } catch (const hresult_error&) {
-                // A session can disappear between enumeration and inspection.
+        auto consider = [&](const Session& session) {
+            auto id = session.SourceAppUserModelId();
+            const auto [player, exe] = identify(route, id.c_str(), session == current);
+            if (player == Player::None) return;
+            const auto info = session.GetPlaybackInfo();
+            if (!info || info.PlaybackStatus() != Status::Playing) return;
+            ++matches;
+            const auto i = index(player);
+            const bool preferred = session == current;
+            if (preferred || !_wcsicmp(id.c_str(), currentId.c_str())) found.preferred = player;
+            if (!next[i] || preferred || (next[i] != current && session == active[i])) {
+                next[i] = session;
+                ids[i] = std::move(id);
+                if (player == Player::Other) found.otherExe = exe;
+            }
+        };
+        if (route.mode == "windows") {
+            if (current) consider(current);
+        } else {
+            for (const auto& session : manager.GetSessions()) {
+                try { consider(session); }
+                catch (const hresult_error&) { /* Session ended during enumeration. */ }
+            }
+            // Browser process audio may mix several tabs. Do not pick an arbitrary title.
+            if (route.mode == "browser" && matches > 1) {
+                clear();
+                return;
             }
         }
         for (size_t i = 0; i < next.size(); ++i)
@@ -125,16 +137,14 @@ struct Sessions {
     }
 
     void clear() {
-        active = {nullptr, nullptr};
+        active.fill(nullptr);
         sources = {};
         playback = {};
     }
 };
 
-using Roots = std::array<DWORD, 2>;
-
-// Each candidate is a process tree in this Windows session, never an endpoint.
-Roots playerRoots(const Playback& playback, const Roots& previous) {
+template<typename Visit>
+void enumerateProcesses(Visit visit) {
     const auto raw = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
     if (raw == INVALID_HANDLE_VALUE) throw_last_error();
     handle snapshot(raw);
@@ -142,18 +152,26 @@ Roots playerRoots(const Playback& playback, const Roots& previous) {
     if (!ProcessIdToSessionId(GetCurrentProcessId(), &session)) throw_last_error();
     PROCESSENTRY32W entry{sizeof entry};
     if (!Process32FirstW(snapshot.get(), &entry)) throw_last_error();
-    std::array<std::vector<std::pair<DWORD, DWORD>>, 2> processes;
     do {
-        for (auto player : players) {
-            if (!playback.session(player)) continue;
-            const auto name = player == Player::Spotify ? L"Spotify.exe" : L"spotifast.exe";
-            if (_wcsicmp(entry.szExeFile, name)) continue;
-            DWORD sid;
-            if (ProcessIdToSessionId(entry.th32ProcessID, &sid) && sid == session)
-                processes[index(player)].emplace_back(entry.th32ProcessID, entry.th32ParentProcessID);
-        }
+        DWORD sid;
+        if (entry.th32ProcessID != GetCurrentProcessId() && ProcessIdToSessionId(entry.th32ProcessID, &sid) && sid == session)
+            visit(entry);
     } while (Process32NextW(snapshot.get(), &entry));
     if (GetLastError() != ERROR_NO_MORE_FILES) throw_last_error();
+}
+
+using Roots = Slots<DWORD>;
+
+// Match only the selected executable in our Windows session. Child processes
+// are already covered by process-tree loopback. Prefer the previous live root.
+Roots playerRoots(const Playback& playback, const Roots& previous) {
+    Slots<std::vector<std::pair<DWORD, DWORD>>> processes;
+    const Slots<const wchar_t*> names{L"Spotify.exe", L"spotifast.exe", playback.otherExe};
+    enumerateProcesses([&](const PROCESSENTRY32W& entry) {
+        for (size_t i = 0; i < names.size(); ++i)
+            if (playback.sessions[i] && names[i] && !_wcsicmp(entry.szExeFile, names[i]))
+                processes[i].emplace_back(entry.th32ProcessID, entry.th32ParentProcessID);
+    });
     Roots roots{};
     for (size_t i = 0; i < roots.size(); ++i) {
         for (auto [pid, parent] : processes[i]) {
@@ -241,7 +259,7 @@ public:
     bool read(Tick now, Signal& signal) {
         UINT32 frames = 0;
         bool received = false, audible = false;
-        for (;;) {
+        for (int i = 0; i < 32; ++i) {
             check_hresult(stream->GetNextPacketSize(&frames));
             if (!frames) break;
             BYTE* bytes;
@@ -314,13 +332,17 @@ struct Reader final : Media {
     std::mutex mutex;
     std::condition_variable_any wake;
     State state;
+    const Route route;
     std::jthread sessions, capture;
-
-    Reader() : sessions([this](std::stop_token stop) { runSessions(stop); }),
-               capture([this](std::stop_token stop) { runCapture(stop); }) {}
-    ~Reader() override {
-        sessions.request_stop();
-        capture.request_stop();
+    explicit Reader(const Route& input) : route(input) {
+        if (route.hasTrack())
+            sessions = std::jthread([this](std::stop_token stop) { runSessions(stop); });
+        if (route.hasAudio())
+            capture = std::jthread([this](std::stop_token stop) { runCapture(stop); });
+    }
+    void delay(std::stop_token stop, unsigned ms) {
+        std::unique_lock guard(mutex);
+        wake.wait_for(guard, stop, std::chrono::milliseconds(ms), [] { return false; });
     }
 
     void subscribe(Feed feed, bool visible) override {
@@ -338,7 +360,24 @@ struct Reader final : Media {
     void runSessions(std::stop_token stop) {
         try {
             Apartment apartment;
-            pollSessions(stop);
+            if (route.mode == "file") {
+                TrackFile file(route.target);
+                std::string title, artist;
+                uint64_t watch = 0;
+                while (!stop.stop_requested()) {
+                    std::unique_lock guard(mutex);
+                    wake.wait(guard, stop, [this] { return state.demand().metadata; });
+                    if (stop.stop_requested()) return;
+                    const auto epoch = state.watch();
+                    guard.unlock();
+                    if (file.poll(title, artist) || epoch != watch) {
+                        std::lock_guard publish(mutex);
+                        state.setFile(epoch, title, artist);
+                        watch = epoch;
+                    }
+                    delay(stop, 500);
+                }
+            } else pollSessions(stop);
         } catch (const hresult_error& error) {
             std::lock_guard guard(mutex);
             state.setPlayback(state.watch(), {}, error.code());
@@ -382,7 +421,7 @@ struct Reader final : Media {
                         if (auto result = requestManager.poll(now)) manager = std::move(*result);
                     }
                     if (manager) {
-                        found.discover(manager);
+                        found.discover(manager, route);
                         nextSessions = GetTickCount64() + 250;
                         std::lock_guard guard(mutex);
                         state.setPlayback(watch, found.playback);
@@ -414,6 +453,10 @@ struct Reader final : Media {
                     if (auto info = properties.poll(now)) {
                         auto title = *info ? to_string(info->Title()) : std::string{};
                         auto artist = *info ? to_string(info->Artist()) : std::string{};
+                        if (!safeText(title) || !safeText(artist)) {
+                            title.clear();
+                            artist.clear();
+                        }
                         nextProperties = now + 650;
                         std::lock_guard guard(mutex);
                         state.setMetadata(target, std::move(title), std::move(artist));
@@ -425,23 +468,59 @@ struct Reader final : Media {
                     state.setMetadata(target, {}, {}, error.code());
                 }
             }
-            Sleep(50);
+            delay(stop, 50);
         }
     }
 
     void runCapture(std::stop_token stop) {
         try {
             Apartment apartment;
-            pollCapture(stop);
+            if (route.mode == "device") pollExternal<Endpoint>(stop);
+            else if (route.mode == "obs") pollExternal<ObsInput>(stop);
+            else pollCapture(stop);
         } catch (const hresult_error& error) {
             std::lock_guard guard(mutex);
             const auto request = state.capture();
             std::string bands;
-            state.setCapture(request, request.playback.choose({true, true}), false, false, bands, {}, error.code());
+            state.setCapture(request, request.playback.choose(allPlayers), false, false, bands, {}, error.code());
+        }
+    }
+    template<class InputType>
+    void pollExternal(std::stop_token stop) {
+        std::string bands;
+        std::array<float, 3> levels{};
+        while (!stop.stop_requested()) {
+            std::unique_lock guard(mutex);
+            wake.wait(guard, stop, [this] { return state.demand().capture(); });
+            if (stop.stop_requested()) return;
+            const auto epoch = state.capture().epoch;
+            guard.unlock();
+            InputType input(route.target);
+            Spectrum spectrum;
+            std::optional<Tick> last;
+            while (!stop.stop_requested()) {
+                guard.lock();
+                const auto request = state.capture();
+                guard.unlock();
+                if (request.epoch != epoch) break;
+                const auto now = GetTickCount64();
+                const bool received = input.poll(now, spectrum);
+                if (received) {
+                    last = now;
+                    spectrum.analyze(request.demand.visual ? &bands : nullptr, request.demand.meters ? &levels : nullptr);
+                }
+                const bool fresh = !input.error() && last && now - *last < Signal::gap;
+                guard.lock();
+                state.setCapture(request, Player::Other, fresh, received, bands, levels, input.error());
+                guard.unlock();
+                delay(stop, 28);
+            }
         }
     }
     void pollCapture(std::stop_token stop) {
-        std::array<Input, 2> inputs;
+        Slots<Input> inputs;
+        const bool direct = route.mode == "chrome" || route.mode == "app";
+        const auto exe = direct ? to_hstring(route.mode == "chrome" ? "chrome.exe" : route.target) : hstring{};
         Selection selection;
         Playback previous;
         uint64_t epoch = 0;
@@ -468,7 +547,11 @@ struct Reader final : Media {
                     continue;
                 }
             }
-            const auto& playback = request.playback;
+            auto playback = request.playback;
+            if (direct) {
+                playback.sessions[index(Player::Other)] = 1;
+                playback.otherExe = exe.c_str();
+            }
             const auto now = GetTickCount64();
             if (previous.sessions != playback.sessions) {
                 previous = playback;
@@ -482,11 +565,13 @@ struct Reader final : Media {
                     nextRoots = 0;
                 }
             }
-            const bool playing = playback.sessions[0] || playback.sessions[1];
+            const bool playing = playback.choose(allPlayers) != Player::None;
             if (playing && now >= nextRoots) {
                 nextRoots = now + 650;
                 try {
-                    const auto roots = playerRoots(playback, {inputs[0].pid, inputs[1].pid});
+                    Roots previousRoots{};
+                    for (auto player : players) previousRoots[index(player)] = inputs[index(player)].pid;
+                    const auto roots = playerRoots(playback, previousRoots);
                     for (auto player : players)
                         inputs[index(player)].setRoot(roots[index(player)], playback.session(player) != 0);
                     scanError = S_OK;
@@ -494,9 +579,14 @@ struct Reader final : Media {
                     scanError = error.code();
                 }
             }
-            std::array<bool, 2> received{};
-            for (auto player : players) received[index(player)] = inputs[index(player)].poll(now);
-            const auto owner = selection.choose(playback, {inputs[0].probe, inputs[1].probe}, now);
+            Slots<bool> received{};
+            Slots<Probe> probes{};
+            for (auto player : players) {
+                const auto i = index(player);
+                received[i] = inputs[i].poll(now);
+                probes[i] = inputs[i].probe;
+            }
+            const auto owner = selection.choose(playback, probes, now);
             const bool signal = owner != Player::None && inputs[index(owner)].probe.signal.recent(now);
             const bool newFrame = signal && received[index(owner)];
             if (newFrame) inputs[index(owner)].loop->analyze(request.demand.visual ? &bands : nullptr,
@@ -512,20 +602,43 @@ struct Reader final : Media {
                 const auto pid = owner == Player::None ? 0 : inputs[index(owner)].pid;
                 state.setCapture(request, owner, signal, newFrame, bands, levels, error, pid);
             }
-            Sleep(playing ? 28 : 75);
+            delay(stop, playing ? 28 : 75);
         }
     }
 };
 
 } // namespace
 
-std::shared_ptr<Media> Media::acquire() {
+Choices applications() {
+    Choices choices;
+    try {
+        enumerateProcesses([&](const PROCESSENTRY32W& entry) {
+            auto name = winrt::to_string(winrt::hstring(entry.szExeFile));
+            choices.emplace_back(name, name);
+        });
+        std::sort(choices.begin(), choices.end());
+        choices.erase(std::unique(choices.begin(), choices.end()), choices.end());
+    } catch (const hresult_error&) { choices.clear(); }
+    return choices;
+}
+
+std::shared_ptr<Media> Media::acquire(const Route& route) {
     static std::mutex lock;
-    static std::weak_ptr<Media> shared;
+    static std::map<Route, std::weak_ptr<Media>> readers;
     std::lock_guard guard(lock);
+    std::erase_if(readers, [](const auto& entry) { return entry.second.expired(); });
+    auto& shared = readers[route];
     auto worker = shared.lock();
     if (!worker) {
-        worker = std::make_shared<Reader>();
+        worker = std::shared_ptr<Reader>(new Reader(route), [](Reader *reader) {
+            // Never join the capture thread from the render thread while it
+            // holds OBS locks needed for callback removal.
+            reader->sessions.request_stop();
+            reader->capture.request_stop();
+            if (obs_initialized())
+                obs_queue_task(OBS_TASK_DESTROY, [](void* p) { delete static_cast<Reader*>(p); }, reader, false);
+            else delete reader;
+        });
         shared = worker;
     }
     return worker;

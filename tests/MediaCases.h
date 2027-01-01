@@ -93,7 +93,7 @@ inline void mediaCases() {
         CHECK(!state.metadata().session && !state.read(visual, true));
 
         // A Windows target change is not evidence that the audio moved.
-        std::array<Probe, 2> probes{};
+        Slots<Probe> probes{};
         Selection selected;
         CHECK(selected.choose(mirrored, probes, 0) == Player::Spotifast);
         probes[0].signal.heard(10);

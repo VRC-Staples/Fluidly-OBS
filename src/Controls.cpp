@@ -1,4 +1,5 @@
 #include "Controls.h"
+#include "InputControls.h"
 
 #include <array>
 #include <cstddef>
@@ -122,6 +123,7 @@ bool selector_modified(void *context, obs_properties_t *root, obs_property_t *, 
 
 void fluidly_defaults(obs_data_t *settings)
 {
+    fluidly::inputDefaults(settings, true);
     for (const auto &section : sections) {
         for (const auto *field : section.fields) {
             switch (field->kind) {
@@ -143,6 +145,7 @@ obs_properties_t *fluidly_properties(obs_data_t *current)
 {
     auto *state = new Selections;
     auto *root = obs_properties_create_param(state, [](void *p) { delete static_cast<Selections *>(p); });
+    fluidly::inputProperties(root, current, true);
     for (const auto &section : sections) {
         auto *group = obs_properties_create();
         for (const auto *field : section.fields)

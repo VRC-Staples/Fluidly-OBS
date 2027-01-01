@@ -1,14 +1,14 @@
 # Fluidly for OBS
 
-Show the current track, add a background that reacts to Spotify or Spotifast, or use both.
+Turn audio into a moving background. Show the current track, the visualizer or both.
 
 [Download for OBS 33][obs33] · [Download for OBS 32][obs32] · [Starter scene][starter] · [All downloads][release]
 
-Downloads: 0.4.0. The [0.4.1 changes](CHANGELOG.md) are not yet released.
+Downloads: 0.4.0 for Spotify and Spotifast. The [0.5.0 preview](CHANGELOG.md) adds more inputs. It is not in these downloads yet.
 
 ![Original in OBS with a white track title and lavender artist name at the bottom left](docs/images/original.gif)
 
-[Install](#install) · [Set up a scene](#set-up-a-scene) · [Recreate this look](#recreate-this-look) · [Troubleshooting](#troubleshooting)
+[Install](#install) · [Set up a scene](#set-up-a-scene) · [Choose an input](#choose-an-input-in-050) · [Recreate this look](#recreate-this-look) · [Troubleshooting](#troubleshooting)
 
 ## Install
 
@@ -66,7 +66,7 @@ Start OBS. Open **Tools → Plugin Manager → Installed**. Make sure that **Flu
 
 ## Set up a scene
 
-Play a track in Spotify for Windows or Spotifast **on this PC**. Fluidly uses the active player without a separate login. It does not add music to the OBS mixer.
+Play music on this PC. Try Spotify for Windows or Spotifast first. Fluidly needs no separate login. It never adds sound to the OBS mixer.
 
 ### Start with a new collection
 
@@ -98,6 +98,42 @@ For text only, add **Fluidly Now Playing**. For a background only, add **Fluidly
 ![Sources in order: Fluidly Now Playing above Fluidly Visualizer](docs/images/sources.png)
 
 If the canvas size differs, select both sources. Right-click the selection and choose **Transform → Fit to Screen**.
+
+## Choose an input in 0.5.0
+
+Double-click **Fluidly Visualizer**. Choose **Audio source**. Leave **Audio reactive** on.
+
+![Audio source in Fluidly Visualizer](docs/images/audio-input.png)
+
+| To react to | Choose |
+| --- | --- |
+| An active music player | **Automatic**. This follows supported Windows music sessions, not the entire desktop. |
+| One player | **Spotify** or **Spotifast**. Pause competing players if needed. |
+| YouTube or YouTube Music | **Chrome**. All audible tabs in the browser process can affect motion. |
+| A speaker or headset mix | **System audio**. Choose **Windows default** to follow output changes, or select a specific device. |
+| A microphone, capture card or media source already in OBS | **OBS audio source**. Select the active, unmuted source. |
+| Another Windows app | **Application**. Select its executable. Fluidly follows one process tree, not a specific window. |
+
+Automatic also recognizes music sessions from MusicBee, foobar2000, AIMP, Apple Music and TIDAL by their Windows identifiers. If your player reports another identifier, choose **Application**. Reopen Properties to refresh the lists. A missing selection stays offline.
+
+### Choose what the overlay shows
+
+Double-click **Fluidly Now Playing**. Choose **Track information** independently of the audio.
+
+![Track information and missing information choices in Now Playing](docs/images/track-input.png)
+
+- **Follow visualizer** uses the selected music player. With no visible visualizer, it uses Automatic. If two visible visualizers use different inputs, select one by name. The meters follow that visualizer even when the text comes from another player.
+- **Spotify** or **Spotifast** keeps the title on one player, even with system audio.
+- **Browser media** uses the playing Windows media session from the browser you select. If several sessions match, Fluidly hides the ambiguous title.
+- **Active Windows session** follows the current Windows media controls. The title can change when another app takes over.
+- **Manual** uses the title and artist you enter.
+- **Text file** reads a local UTF-8 `.txt` file up to 4 KiB. Put the title on line 1 and the artist on line 2. Avoid links, network drives and cloud-only files.
+
+For YouTube, choose **Chrome** for audio and **Browser media → Chrome** for text. Play one tab at a time. The site supplies the video title and sometimes a channel name, not necessarily the song or artist. No extension or API key is needed. Fluidly cannot isolate a tab or identify a song by listening.
+
+If Windows doesn't identify the browser, **Browser media** stays blank. Check Windows media controls. If they show the right video, try **Active Windows session**. This can show titles from other apps too. Choose **Manual** for full control.
+
+System audio, Chrome, OBS inputs and other applications do not supply track text through **Follow visualizer**. Choose a separate text source above. If either line is missing, **Missing information** hides the text by default. Choose **Title only** to keep an available title or **Custom text** to show a message instead.
 
 ## Recreate this look
 
@@ -135,7 +171,7 @@ In **Fluidly Now Playing**, turn on **Show audio meters**. Choose a color for ea
 
 Meters are off by default. They work without the visualizer. To show one panel, enable meters on just one source.
 
-In 0.4.1, each source draws its own meters. With matching transforms, the top layer covers the lower panel. A Studio Mode preview cannot hide the program meters.
+From 0.4.1, each source draws its own meters. With matching transforms, the top layer covers the lower panel. A Studio Mode preview cannot hide the program meters.
 
 ![Bass, Mid and Treble bars during local playback](docs/images/levels.png)
 
@@ -144,7 +180,7 @@ In 0.4.1, each source draws its own meters. With matching transforms, the top la
 | Problem | What to do |
 | --- | --- |
 | No Fluidly sources | Restart OBS outside Safe Mode. Check the ZIP version, folder path and [Plugin Manager](#confirm-the-installation). |
-| No title | Resume playback on this PC. Pause other players. Browser playback and Spotify Connect on another device do not work. |
+| No title | Resume local playback. Check **Track information**. Try **Title only** if the artist is missing. Remote Spotify Connect playback is not supported. |
 | Hidden text | Drag **Fluidly Now Playing** above **Fluidly Visualizer** in Sources. |
 | No motion | [Show the meters](#show-the-audio-meters). If they move, enable **Audio reactive** and raise **Visualizer gain (%)**. Gain changes motion, not volume. |
 | Empty meters | Confirm local playback. Protected audio can prevent analysis. |
@@ -184,9 +220,9 @@ Compare the hash with the entry for that file in [SHA256SUMS.txt][checksums]. If
 
 ## Privacy and audio
 
-Fluidly uses Windows media sessions and local app audio. It does not send audio to the OBS mixer. In 0.4.1, hide **Now Playing** to stop title requests. Turn off **Audio reactive** and all meters to stop audio analysis. Check every visible source, including Studio Mode previews.
+Fluidly analyzes sound locally. It does not record it, upload it or add it to the OBS mixer. Hide **Now Playing** to stop title requests. Turn off **Audio reactive** and all meters to stop audio analysis. Check every visible source, including Studio Mode previews.
 
-Titles and backgrounds can appear on stream. Scene exports can include local file paths. Review **Desktop Audio** and other audio sources before sharing.
+**System audio** includes notifications and other sounds on that output. Browser titles require **Browser media** or **Active Windows session**. Review the preview before streaming. Scene exports can include manual text, selected apps, device identifiers and local paths. Check **Desktop Audio** and other OBS audio sources separately.
 
 Fluidly grants no rights to record, synchronize or broadcast music. See the [Spotify user guidelines](https://www.spotify.com/legal/user-guidelines/) and [developer policy](https://developer.spotify.com/policy). This project is independent of Spotify and OBS.
 
