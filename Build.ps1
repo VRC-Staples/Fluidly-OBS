@@ -1,5 +1,5 @@
 #Requires -Version 5.1
-param([switch]$Test, [switch]$Live, [switch]$ModuleOnly)
+param([switch]$Test, [switch]$Live, [switch]$ModuleOnly, [switch]$Release)
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $originalPath = $env:Path
@@ -17,7 +17,8 @@ try {
     Import-Module $devShell
     Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64' | Out-Null
     if ($env:VSCMD_ARG_TGT_ARCH -ne 'x64') { throw 'Could not initialize the x64 compiler' }
-    New-Item -ItemType Directory -Force build,dist | Out-Null
+    $dist = Join-Path $PSScriptRoot "dist/$version"
+    New-Item -ItemType Directory -Force build,$dist | Out-Null
     & $node tools/BuildShader.mjs
     if ($LASTEXITCODE) { throw 'Shader generation failed' }
     Push-Location build
@@ -28,10 +29,11 @@ try {
         if ($LASTEXITCODE) { throw 'Plugin compilation failed' }
         $installer = "Fluidly-OBS-$version-windows-x64.exe"
         "[assembly: System.Reflection.AssemblyVersion(`"$version.0`")]`n[assembly: System.Reflection.AssemblyTitle(`"Fluidly for OBS`" )]" | Set-Content AssemblyInfo.cs -Encoding ascii
-        & "$env:SystemRoot\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe /platform:x64 /optimize+ /codepage:65001 "/out:..\dist\$installer" /resource:fluidly-obs.dll,fluidly-obs.dll /resource:Fluidly-OBS.html,Fluidly-OBS.html /resource:..\LICENSE,LICENSE /resource:..\NOTICE.md,NOTICE.md AssemblyInfo.cs ..\installer\Setup.cs
+        $setup = Join-Path $dist $installer
+        & "$env:SystemRoot\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe /platform:x64 /optimize+ /codepage:65001 "/out:$setup" /resource:fluidly-obs.dll,fluidly-obs.dll /resource:Fluidly-OBS.html,Fluidly-OBS.html /resource:..\LICENSE,LICENSE /resource:..\NOTICE.md,NOTICE.md AssemblyInfo.cs ..\installer\Setup.cs
         if ($LASTEXITCODE) { throw 'Installer compilation failed' }
         # Reject absolute build paths in shipping files, including compiler diagnostics.
-        foreach ($file in 'fluidly-obs.dll','Fluidly-OBS.html',"../dist/$installer") {
+        foreach ($file in 'fluidly-obs.dll','Fluidly-OBS.html',$setup) {
             $bytes = [IO.File]::ReadAllBytes((Resolve-Path $file).Path)
             foreach ($encoding in [Text.Encoding]::UTF8,[Text.Encoding]::Unicode) {
                 $text = $encoding.GetString($bytes).Replace('\','/')
@@ -42,45 +44,29 @@ try {
                 }
             }
         }
-        $hash = (Get-FileHash "../dist/$installer" -Algorithm SHA256).Hash.ToLowerInvariant()
-        "$hash  $installer" | Set-Content "../dist/$installer.sha256" -Encoding ascii
-        Write-Host "Built dist/$installer ($hash)"
+        $assets = @($installer) + @( & ../tools/Package.ps1 -Dist $dist -Version $version )
         if ($Test -or $Live -or $ModuleOnly) {
-            $setup = (Resolve-Path "../dist/$installer").Path
-            if (!$ModuleOnly) { & ../tests/Install.ps1 -Setup $setup -ObsRoot $portable }
             & cl.exe @compile /I../src ../tests/Contract.cpp Spotify.obj obs.lib windowsapp.lib mmdevapi.lib /Fe:Contract.exe
             if ($LASTEXITCODE) { throw 'Contract test compilation failed' }
-            function Invoke-PortableSetup([string]$action) {
-                $proc = Start-Process -Wait -PassThru -FilePath $setup -ArgumentList "--portable `"$portable`" --silent $action"
-                if ($proc.ExitCode) { throw "Portable setup $action failed: $($proc.ExitCode)" }
-            }
-            if ($ModuleOnly) {
-                # Hosted CI is Windows Server, not the supported Windows 11 installer target.
-                # Load the actual embedded DLL without invoking elevated setup or opening OBS.
-                $testDll = Join-Path $portable 'obs-plugins/64bit/fluidly-obs.dll'
-                $assembly = [Reflection.Assembly]::Load([IO.File]::ReadAllBytes($setup))
-                $inputDll = $assembly.GetManifestResourceStream('fluidly-obs.dll')
-                $outputDll = [IO.File]::Open($testDll,'CreateNew','Write')
-                try { $inputDll.CopyTo($outputDll) } finally { $inputDll.Dispose(); $outputDll.Dispose() }
-                if ((Get-FileHash $testDll).Hash -ne (Get-FileHash fluidly-obs.dll).Hash) { throw 'Installer payload mismatch' }
-            } else {
-                Invoke-PortableSetup ''
-            }
-            $bin = Join-Path $portable 'bin/64bit'
-            $savedPath = $env:Path
-            Push-Location $bin
-            try {
-                $env:Path = "$bin;$savedPath"
-                $argsForTest = @()
-                if ($Live) { $argsForTest += '--live' }
-                & ../../../Contract.exe @argsForTest
-                if ($LASTEXITCODE) { throw "OBS contract failed ($LASTEXITCODE)" }
-            } finally {
-                Pop-Location
-                $env:Path = $savedPath
-                if ($ModuleOnly) { Remove-Item -LiteralPath $testDll }
-                else { Invoke-PortableSetup '--uninstall' }
+            foreach ($major in 32,33) {
+                $portable = Expand-PortableObs $major
+                Write-Host "Testing OBS $major"
+                # CI runs on Windows Server. Only Windows 11 runs the installer.
+                if (!$ModuleOnly) { & ../tests/Install.ps1 -Setup $setup -ObsRoot $portable }
+                & ../tests/Packages.ps1 -Setup $setup -ObsRoot $portable -Version $version -Live:$Live
             }
         }
     } finally { Pop-Location }
+    $env:Path = $originalPath
+    if ($Release) {
+        $source = "Fluidly-OBS-$version-source.zip"
+        & git archive --format=zip --prefix="Fluidly-OBS-$version/" -o "$dist/$source" HEAD
+        if ($LASTEXITCODE) { throw 'Cannot package the committed release source' }
+        $assets += $source
+    }
+    $assets | ForEach-Object {
+        $hash = (Get-FileHash -LiteralPath "$dist/$_" -Algorithm SHA256).Hash.ToLowerInvariant()
+        "$hash  $_"
+    } | Set-Content -LiteralPath "$dist/SHA256SUMS.txt" -Encoding ascii
+    Write-Host "Built $($assets.Count) downloads and SHA256SUMS.txt in $dist"
 } finally { $env:Path = $originalPath; Pop-Location }

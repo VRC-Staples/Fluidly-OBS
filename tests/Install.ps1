@@ -22,13 +22,33 @@ try {
 
 $temp = Join-Path "$PSScriptRoot\..\build" ('Fluidly installer test ' + [guid]::NewGuid().ToString('N'))
 $root = Join-Path $temp 'OBS portable'
-$binary = 'obs-plugins\64bit\fluidly-obs.dll'
-$dataDir = 'data\obs-plugins\fluidly-obs'
+$obsExe = 'bin\64bit\obs64.exe'
+$major = [Diagnostics.FileVersionInfo]::GetVersionInfo((Join-Path $source $obsExe)).FileMajorPart
+$legacyBinary = 'obs-plugins\64bit\fluidly-obs.dll'
+$legacyData = 'data\obs-plugins\fluidly-obs'
+$modernBinary = 'plugins\fluidly-obs\fluidly-obs.dll'
+$modernData = 'plugins\fluidly-obs\data'
+$unrelated = @('config\obs-studio\global.ini', 'config\obs-studio\basic\scenes\Keep.json')
+switch ($major) {
+    32 {
+        $binary, $dataDir = $legacyBinary, $legacyData
+        $alternateBinary, $alternateData = $modernBinary, $modernData
+        $browserModule, $textModule = 'obs-plugins\64bit\obs-browser.dll', 'obs-plugins\64bit\obs-text.dll'
+        $unrelated += @('obs-plugins\64bit\other-plugin.dll', 'data\obs-plugins\other-plugin\keep.txt')
+    }
+    33 {
+        $binary, $dataDir = $modernBinary, $modernData
+        $alternateBinary, $alternateData = $legacyBinary, $legacyData
+        $browserModule, $textModule = 'core\obs-browser\obs-browser.dll', 'core\obs-text\obs-text.dll'
+        $unrelated += @('plugins\other-plugin\other-plugin.dll', 'plugins\other-plugin\data\keep.txt')
+    }
+    default { throw "Expected OBS Studio 32 or 33, got $major." }
+}
 $marker = 'portable_mode.txt'
-$obsFiles = @('bin\64bit\obs64.exe', 'obs-plugins\64bit\obs-browser.dll', 'obs-plugins\64bit\obs-text.dll')
-$installed = @($binary, "$dataDir\Fluidly-OBS.html", "$dataDir\LICENSE", "$dataDir\NOTICE.md")
-$unrelated = @('config\obs-studio\global.ini', 'config\obs-studio\basic\scenes\Keep.json',
-    'obs-plugins\64bit\other-plugin.dll', 'data\obs-plugins\other-plugin\keep.txt')
+$obsFiles = @($obsExe, $browserModule, $textModule)
+$dataFiles = @('Fluidly-OBS.html', 'LICENSE', 'NOTICE.md', '.fluidly-obs-install')
+$installed = @($binary) + ($dataFiles | ForEach-Object { "$dataDir\$_" })
+$inactive = @($alternateBinary) + ($dataFiles | ForEach-Object { "$alternateData\$_" })
 
 function Invoke-Setup {
     param([string] $Root, [int] $Expected, [string] $Case, [switch] $Remove)
@@ -72,8 +92,10 @@ function Assert-Unchanged([hashtable] $Expected) {
 }
 
 function Assert-NoTransactionFiles {
-    foreach ($dir in @('obs-plugins\64bit', $dataDir)) {
-        $entries = @(Get-ChildItem -LiteralPath (Join-Path $root $dir) -Force | Where-Object Name -Match '^\.fluidly-obs-.+\.(tmp|bak)$')
+    foreach ($dir in @([IO.Path]::GetDirectoryName($binary), $dataDir, [IO.Path]::GetDirectoryName($alternateBinary), $alternateData)) {
+        $path = Join-Path $root $dir
+        if (-not (Test-Path -LiteralPath $path)) { continue }
+        $entries = @(Get-ChildItem -LiteralPath $path -Force | Where-Object Name -Match '^\.fluidly-obs-.+\.(tmp|bak)$')
         if ($entries.Count -ne 0) { throw "Unexpected transaction files in $dir" }
     }
 }
@@ -90,7 +112,7 @@ try {
     Invoke-Setup -Root $root -Expected 3 -Case 'Missing portable marker'
     Assert-Absent $installed
     [IO.File]::WriteAllText((Join-Path $root $marker), '')
-    $textPlugin = Join-Path $root 'obs-plugins\64bit\obs-text.dll'
+    $textPlugin = Join-Path $root $textModule
     $movedModule = Join-Path $temp 'obs-text.dll'
     [IO.File]::Move($textPlugin, $movedModule)
     try {
@@ -108,6 +130,7 @@ try {
     $baseline = Get-Hashes ($obsFiles + $unrelated + $marker)
     $dllPath = Join-Path $root $binary
 
+    [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($dllPath)) | Out-Null
     [IO.File]::WriteAllText($dllPath, 'unrelated file at the plugin binary path')
     $foreign = Get-Hashes @($binary)
     Invoke-Setup -Root $root -Expected 5 -Case 'Foreign binary on install'
@@ -116,7 +139,17 @@ try {
     Assert-Absent ($installed | Select-Object -Skip 1)
     [IO.File]::Delete($dllPath)
 
+    $alternateDllPath = Join-Path $root $alternateBinary
+    [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($alternateDllPath)) | Out-Null
+    [IO.File]::WriteAllText($alternateDllPath, 'unmanaged binary in the other OBS layout')
+    $foreign = Get-Hashes @($alternateBinary)
+    Invoke-Setup -Root $root -Expected 5 -Case 'Foreign binary in the other OBS layout'
+    Assert-Unchanged $foreign
+    Assert-Absent $installed
+    [IO.File]::Delete($alternateDllPath)
+
     Invoke-Setup -Root $root -Expected 0 -Case 'Install'
+    Assert-Absent $inactive
     $payload = Get-Hashes $installed
     Assert-Unchanged $baseline
     Assert-NoTransactionFiles
@@ -153,7 +186,7 @@ try {
     }
 
     Invoke-Setup -Root $root -Expected 0 -Case 'Remove' -Remove
-    Assert-Absent ($installed + "$dataDir\.fluidly-obs-install")
+    Assert-Absent $installed
     Assert-Unchanged $baseline
     Assert-NoTransactionFiles
     Invoke-Setup -Root $root -Expected 0 -Case 'Remove absent installation' -Remove
@@ -173,8 +206,31 @@ try {
         [IO.Directory]::Delete($link)
         [IO.Directory]::Move((Join-Path $temp 'original plugin data'), $link)
     }
+    # Move only the managed payload and receipt to model an OBS major change in the same root.
+    Invoke-Setup -Root $root -Expected 0 -Case 'Install before major change'
+    for ($i = 0; $i -lt $installed.Count; $i++) {
+        $destination = Join-Path $root $inactive[$i]
+        [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($destination)) | Out-Null
+        [IO.File]::Move((Join-Path $root $installed[$i]), $destination)
+    }
+    $oldDataFile = "$alternateData\user-file.txt"
+    [IO.File]::WriteAllText((Join-Path $root $oldDataFile), 'unmanaged file in the previous layout')
+    $baseline += Get-Hashes @($oldDataFile)
+    $previous = Get-Hashes $inactive
+    Invoke-Setup -Root $root -Expected 5 -Case 'Install with managed previous layout'
+    Assert-Unchanged $previous
+    Assert-Absent $installed
+    Invoke-Setup -Root $root -Expected 0 -Case 'Remove managed previous layout' -Remove
+    Assert-Absent ($installed + $inactive)
     Assert-Unchanged $baseline
-    Write-Output 'Portable installer acceptance checks passed.'
+    Invoke-Setup -Root $root -Expected 0 -Case 'Install after removing previous layout'
+    Assert-Unchanged $payload
+    Assert-Absent $inactive
+    Invoke-Setup -Root $root -Expected 0 -Case 'Remove migrated installation' -Remove
+    Assert-Absent ($installed + $inactive)
+    Assert-Unchanged $baseline
+    Assert-NoTransactionFiles
+    Write-Output "OBS $major portable installer acceptance checks passed."
 } finally {
     Remove-Item -LiteralPath $temp -Force -Recurse
 }

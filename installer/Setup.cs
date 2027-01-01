@@ -92,20 +92,26 @@ internal static class Setup
             if (portable && admin)
                 throw new SetupError(Exit.Permission, "Run portable setup without administrator privileges.");
 
-            string obsRoot = LocateObs(options);
-            var layout = new Layout(portable, obsRoot);
+            int major;
+            string obsRoot = LocateObs(options, out major);
+            var layout = new Layout(portable, obsRoot, major);
+            var alternate = new Layout(portable, obsRoot, major == 32 ? 33 : 32);
             Action action = options.Action;
             if (action == Action.Choose)
             {
+                Layout existing;
                 bool installed;
                 using (var pins = layout.PinDirectories())
-                using (var previous = Previous.Open(layout, pins, false)) installed = previous.Installed;
-                action = Choose(installed, layout.Directory);
+                {
+                    existing = FindExistingLayout(layout, alternate, pins);
+                    using (var previous = Previous.Open(existing, pins, false)) installed = previous.Installed;
+                }
+                action = Choose(existing, installed, major);
                 if (action == Action.Choose) return (int)Exit.Cancelled;
             }
 
             string result;
-            try { result = Apply(layout, obsRoot, action); }
+            try { result = Apply(layout, alternate, obsRoot, action); }
             catch (DestinationDenied)
             {
                 if (portable || admin || options.Silent) throw;
@@ -158,8 +164,10 @@ internal static class Setup
             throw new SetupError(Exit.Unsupported, "Windows 11 x64 is required.");
     }
 
-    private static Action Choose(bool installed, string destination)
+    private static Action Choose(Layout existing, bool installed, int major)
     {
+        bool needsRemoval = existing.ObsMajor != major;
+        string destination = existing.LegacyPortable ? existing.DataDirectory : existing.Directory;
         using (var form = new Form())
         {
             form.Text = Title;
@@ -174,15 +182,19 @@ internal static class Setup
             using (var buttons = new FlowLayoutPanel { AutoSize = true, Anchor = AnchorStyles.Right })
             {
                 content.Controls.Add(new Label { AutoSize = true, MaximumSize = new System.Drawing.Size(440, 0),
-                    Text = "Fluidly-OBS " + PackageVersion + "\r\n\r\n" + destination }, 0, 0);
-                var install = new Button { AutoSize = true, Text = installed ? "&Update" : "&Install", DialogResult = DialogResult.Yes };
-                var cancel = new Button { AutoSize = true, Text = "Cancel", DialogResult = DialogResult.Cancel };
-                buttons.Controls.Add(install);
+                    Text = "Fluidly-OBS " + PackageVersion.ToString(3) + " for OBS " + major + "\r\n\r\n" + destination +
+                        (needsRemoval ? "\r\n\r\n" + MigrationMessage(existing.ObsMajor, major) : "") }, 0, 0);
+                if (!needsRemoval)
+                {
+                    var install = new Button { AutoSize = true, Text = installed ? "&Update" : "&Install", DialogResult = DialogResult.Yes };
+                    buttons.Controls.Add(install);
+                    form.AcceptButton = install;
+                }
                 if (installed) buttons.Controls.Add(new Button { AutoSize = true, Text = "&Remove", DialogResult = DialogResult.No });
+                var cancel = new Button { AutoSize = true, Text = "Cancel", DialogResult = DialogResult.Cancel };
                 buttons.Controls.Add(cancel);
                 content.Controls.Add(buttons, 0, 1);
                 form.Controls.Add(content);
-                form.AcceptButton = install;
                 form.CancelButton = cancel;
                 switch (form.ShowDialog())
                 {
@@ -290,14 +302,14 @@ internal static class Setup
         yield return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "obs-studio");
     }
 
-    private static string LocateObs(Options options)
+    private static string LocateObs(Options options, out int major)
     {
         bool portable = options.PortableRoot != null;
         string requested = options.PortableRoot ?? options.ObsRoot;
         if (requested != null)
         {
             string root = LocalPath(requested);
-            using (var pins = new Pins(null, null)) ValidateObs(root, portable, pins);
+            using (var pins = new Pins(null, null)) major = ValidateObs(root, portable, pins);
             return root;
         }
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -307,7 +319,7 @@ internal static class Setup
             try
             {
                 string root = LocalPath(value);
-                using (var pins = new Pins(null, null)) ValidateObs(root, false, pins);
+                using (var pins = new Pins(null, null)) major = ValidateObs(root, false, pins);
                 return root;
             }
             catch (SetupError) { }
@@ -315,38 +327,41 @@ internal static class Setup
             catch (Win32Exception) { }
             catch (UnauthorizedAccessException) { }
         }
-        throw new SetupError(Exit.Unsupported, "No supported OBS installation was found. Install OBS Studio 32.x x64 with Browser and Text sources, or use --obs-root PATH.");
+        throw new SetupError(Exit.Unsupported, "OBS Studio 32 or 33 x64 was not found. Install OBS with Browser and Text sources, or use --obs-root PATH.");
     }
 
     private static string ObsExe(string root) { return Path.Combine(root, @"bin\64bit\obs64.exe"); }
 
-    private static void ValidateObs(string root, bool portable, Pins pins)
+    private static int ValidateObs(string root, bool portable, Pins pins)
     {
         string exe = ObsExe(root);
-        string modules = Path.Combine(root, @"obs-plugins\64bit");
-        if (!pins.Pin(Path.GetDirectoryName(exe), false) || !pins.Pin(modules, false)) throw UnsupportedObs(root);
+        if (!pins.Pin(Path.GetDirectoryName(exe), false)) throw UnsupportedObs(root);
         if (portable)
         {
             using (var marker = OpenFile(pins, Path.Combine(root, "portable_mode.txt"), Native.Read, Native.ShareRead, false, false))
-                if (marker == null) throw UnsupportedObs(root);
+                if (marker == null)
+                    throw new SetupError(Exit.Unsupported, "Portable OBS requires portable_mode.txt in:\r\n" + root);
         }
         using (var binary = OpenFile(pins, exe, Native.Read, Native.ShareRead, false, false))
         {
             if (binary == null || !IsX64(binary)) throw UnsupportedObs(root);
             // Read the fixed version resource; no executable or module is loaded.
-            if (FileVersionInfo.GetVersionInfo(exe).FileMajorPart != 32) throw UnsupportedObs(root);
-        }
-        foreach (string name in new[] { "obs-browser.dll", "obs-text.dll" })
-        {
-            using (var module = OpenFile(pins, Path.Combine(modules, name), Native.Read, Native.ShareRead, false, false))
-                if (module == null || !IsX64(module)) throw UnsupportedObs(root);
+            int major = FileVersionInfo.GetVersionInfo(exe).FileMajorPart;
+            if (major != 32 && major != 33) throw UnsupportedObs(root);
+            foreach (string name in new[] { "obs-browser", "obs-text" })
+            {
+                string modules = major == 32 ? Path.Combine(root, @"obs-plugins\64bit") : Path.Combine(root, "core", name);
+                if (!pins.Pin(modules, false)) throw UnsupportedObs(root);
+                using (var module = OpenFile(pins, Path.Combine(modules, name + ".dll"), Native.Read, Native.ShareRead, false, false))
+                    if (module == null || !IsX64(module)) throw UnsupportedObs(root);
+            }
+            return major;
         }
     }
 
     private static SetupError UnsupportedObs(string root)
     {
-        return new SetupError(Exit.Unsupported, "Expected OBS Studio 32.x x64 with obs-browser.dll and obs-text.dll at:\r\n" + root +
-            "\r\nFor --portable, the root must also contain portable_mode.txt.");
+        return new SetupError(Exit.Unsupported, "Expected OBS Studio 32 or 33 x64 with Browser and Text sources at:\r\n" + root);
     }
 
     private static bool IsX64(SafeFileHandle file)
@@ -367,18 +382,22 @@ internal static class Setup
     private sealed class Layout
     {
         public readonly bool Portable;
+        public readonly int ObsMajor;
         public readonly string Directory;
         public readonly string BinaryDirectory;
         public readonly string DataDirectory;
         public readonly string[] Files = new string[Payload.Length + 1];
+        public bool LegacyPortable { get { return Portable && ObsMajor == 32; } }
 
-        public Layout(bool portable, string obsRoot)
+        public Layout(bool portable, string obsRoot, int obsMajor)
         {
             Portable = portable;
-            Directory = portable ? obsRoot : Path.Combine(LocalPath(Environment.GetFolderPath(
-                Environment.SpecialFolder.CommonApplicationData, Environment.SpecialFolderOption.DoNotVerify)), @"obs-studio\plugins\fluidly-obs");
-            BinaryDirectory = Path.Combine(Directory, portable ? @"obs-plugins\64bit" : @"bin\64bit");
-            DataDirectory = Path.Combine(Directory, portable ? @"data\obs-plugins\fluidly-obs" : "data");
+            ObsMajor = obsMajor;
+            Directory = portable ? (LegacyPortable ? obsRoot : Path.Combine(obsRoot, @"plugins\fluidly-obs")) :
+                Path.Combine(LocalPath(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData,
+                    Environment.SpecialFolderOption.DoNotVerify)), @"obs-studio\plugins\fluidly-obs");
+            BinaryDirectory = obsMajor == 33 ? Directory : Path.Combine(Directory, portable ? @"obs-plugins\64bit" : @"bin\64bit");
+            DataDirectory = Path.Combine(Directory, LegacyPortable ? @"data\obs-plugins\fluidly-obs" : "data");
             for (int i = 0; i < Payload.Length; ++i)
                 Files[i] = Path.Combine(i == 0 ? BinaryDirectory : DataDirectory, Payload[i]);
             Files[Payload.Length] = Path.Combine(DataDirectory, Receipt);
@@ -387,7 +406,35 @@ internal static class Setup
         public Pins PinDirectories() { return new Pins(Portable ? null : Path.GetDirectoryName(Directory), Portable ? null : new SecureCreation()); }
     }
 
-    private static string Apply(Layout layout, string obsRoot, Action action)
+    private static bool HasBinary(Pins pins, string path)
+    {
+        if (!pins.Pin(Path.GetDirectoryName(path), false)) return false;
+        using (var file = OpenFile(pins, path, Native.Read, Native.ShareRead, true, false)) return file != null;
+    }
+
+    private static Layout FindExistingLayout(Layout current, Layout alternate, Pins pins)
+    {
+        // The ProgramData layouts share a data directory and receipt. The DLL identifies the layout.
+        if (!current.Portable)
+        {
+            if (!HasBinary(pins, alternate.Files[0])) return current;
+            if (HasBinary(pins, current.Files[0])) throw Conflict(alternate.Files[0]);
+            return alternate;
+        }
+
+        using (var previous = Previous.Open(alternate, pins, false))
+            if (!previous.Installed) return current;
+        using (var previous = Previous.Open(current, pins, false))
+            if (previous.Installed) throw Conflict(alternate.Files[0]);
+        return alternate;
+    }
+
+    private static string MigrationMessage(int previous, int current)
+    {
+        return "Remove the OBS " + previous + " layout with this Setup (Remove or --uninstall), then run Setup again to install for OBS " + current + ".";
+    }
+
+    private static string Apply(Layout layout, Layout alternate, string obsRoot, Action action)
     {
         using (var mutex = new System.Threading.Mutex(false, @"Global\Fluidly-OBS-Setup-AE4B6864-C4B2-4D57-8D1E-E05C37948F11"))
         {
@@ -396,40 +443,57 @@ internal static class Setup
                 if (!mutex.WaitOne(0)) throw new SetupError(Exit.Busy, "Another Fluidly-OBS installer is running.");
             }
             catch (System.Threading.AbandonedMutexException) { /* The receipt is revalidated before use. */ }
-            try { return ApplyLocked(layout, obsRoot, action); }
+            try { return ApplyLocked(layout, alternate, obsRoot, action); }
             finally { mutex.ReleaseMutex(); }
         }
     }
 
-    private static string ApplyLocked(Layout layout, string obsRoot, Action action)
+    private static string ApplyLocked(Layout layout, Layout alternate, string obsRoot, Action action)
     {
         CheckObsStopped();
         using (var obs = new Pins(null, null))
         {
-            ValidateObs(obsRoot, layout.Portable, obs);
+            if (ValidateObs(obsRoot, layout.Portable, obs) != layout.ObsMajor)
+                throw new SetupError(Exit.Unsupported, "The OBS version changed. Run Setup again.");
             using (var exe = OpenFile(obs, ObsExe(obsRoot), Native.Read, 0, false, false))
             using (var target = layout.PinDirectories())
             {
                 if (exe == null) throw UnsupportedObs(obsRoot);
                 CheckObsStopped();
+                bool remove = action == Action.Remove;
+                if (!remove && !layout.Portable)
+                {
+                    string rootBinary = Path.Combine(obsRoot, @"obs-plugins\64bit", Payload[0]);
+                    if (HasBinary(obs, rootBinary)) throw Conflict(rootBinary);
+                }
+                Layout existing = FindExistingLayout(layout, alternate, target);
+                bool needsRemoval = existing != layout;
+                if (needsRemoval && !remove)
+                {
+                    using (Previous.Open(existing, target, false)) { }
+                    throw new SetupError(Exit.Conflict, MigrationMessage(existing.ObsMajor, layout.ObsMajor));
+                }
+
                 Previous previous;
-                try { previous = Previous.Open(layout, target, true); }
+                try { previous = Previous.Open(existing, target, true); }
                 catch (DestinationDenied)
                 {
                     // Do not ask for elevation to touch files we cannot establish we own.
-                    using (Previous.Open(layout, target, false)) { }
+                    using (Previous.Open(existing, target, false)) { }
                     throw;
                 }
                 using (previous)
                 {
-                    if (action == Action.Remove && !previous.Installed) return "Fluidly-OBS is not installed here.";
-                    if (action == Action.Install)
+                    if (remove && !previous.Installed) return "Fluidly-OBS is not installed here.";
+                    if (!remove)
                     {
                         target.Pin(layout.BinaryDirectory, true);
                         target.Pin(layout.DataDirectory, true);
                     }
-                    Transaction(layout, target, previous, action == Action.Remove);
-                    return action == Action.Remove ? "Fluidly-OBS was removed." : "Fluidly-OBS " + PackageVersion + " was installed.";
+                    Transaction(existing, target, previous, remove);
+                    if (!remove) return "Fluidly-OBS installed.";
+                    return needsRemoval ? "Fluidly-OBS removed. Run Setup again to install for OBS " + layout.ObsMajor + "." :
+                        "Fluidly-OBS removed.";
                 }
             }
         }
@@ -499,7 +563,7 @@ internal static class Setup
 
     private static SetupError Conflict(string path)
     {
-        return new SetupError(Exit.Conflict, "Setup will not replace or remove an unrecognized, modified, or incomplete Fluidly-OBS installation:\r\n" + path);
+        return new SetupError(Exit.Conflict, "Setup cannot manage these Fluidly-OBS files. Check for a manual install or changed files:\r\n" + path);
     }
 
     private static string[] ReadReceipt(SafeFileHandle file, string path)

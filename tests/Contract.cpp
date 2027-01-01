@@ -13,8 +13,12 @@ int main(int argc, char **argv)
 {
     CHECK(obs_startup("en-US", nullptr, nullptr));
     obs_module_t *plugin = nullptr;
-    CHECK(obs_open_module(&plugin, "../../obs-plugins/64bit/fluidly-obs.dll", "../../data/obs-plugins/fluidly-obs") == MODULE_SUCCESS);
+    CHECK(argc == 3 || argc == 4);
+    CHECK(obs_open_module(&plugin, argv[1], argv[2]) == MODULE_SUCCESS);
     CHECK(obs_init_module(plugin));
+    char *page = obs_find_module_file(plugin, "Fluidly-OBS.html");
+    CHECK(page);
+    bfree(page);
     auto *visual = obs_get_source_properties("fluidly_visualizer");
     auto *s = obs_get_source_defaults("fluidly_visualizer");
     CHECK(visual && s);
@@ -46,7 +50,7 @@ int main(int argc, char **argv)
     obs_properties_destroy(overlay);
     obs_shutdown();
     std::puts("PASS: libobs module, preset/layer isolation, manual edits, reset and typography");
-    if (argc == 2 && std::string_view(argv[1]) == "--live") {
+    if (argc == 4 && std::string_view(argv[3]) == "--live") {
         auto media = fluidly::Media::acquire();
         fluidly::Snapshot track, spectrum, second;
         media->subscribe(false, true);

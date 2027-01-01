@@ -65,8 +65,8 @@ const selectors = [
 const defaults = {...selectors.find(({key}) => key === 'reaction').values[7], reaction: 7, frameLimit: 1};
 const fields = {
   ...properties,
-  showMeter: {type: 'bool', text: 'Show bass / mid / treble meters on canvas', value: false},
-  inputGain: {type: 'slider', text: 'Spotify input gain (%)', min: 0, max: 400, value: 100},
+  showMeter: {type: 'bool', text: 'Show audio meters on canvas', value: false},
+  inputGain: {type: 'slider', text: 'Visualizer gain (%)', min: 0, max: 400, value: 100},
 };
 const cpp = ['// Generated from Fluidly v0.8.0 by BuildShader.mjs.'];
 for (const [key, p] of Object.entries(fields)) {

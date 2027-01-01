@@ -21,12 +21,22 @@ if ($LASTEXITCODE) { throw 'Failed to extract the OBS headers' }
 #define OBS_BETA 0
 '@ | Set-Content obsconfig.h -Encoding ascii
 Get-Archive 'https://github.com/obsproject/obs-studio/releases/download/32.2.2/OBS-Studio-32.2.2-Windows-x64.zip' 'obs.zip' '4d6e40e3ab155f56b30de517380566a206d74b63cdf5ad49aa596924768f97e1'
-$portable = Join-Path $PWD 'Portable OBS'
-if (!(Test-Path -LiteralPath "$portable/portable_mode.txt")) {
-    New-Item -ItemType Directory -Path $portable | Out-Null
-    & tar.exe -xf obs.zip -C $portable
-    if ($LASTEXITCODE) { throw 'Failed to extract OBS Studio' }
-    New-Item -ItemType File "$portable/portable_mode.txt" | Out-Null
+function Expand-PortableObs([int]$Major) {
+    $archive = 'obs.zip'
+    $release = '32.2.2'
+    if ($Major -eq 33) {
+        $archive = 'obs33.zip'
+        $release = '33.1.0'
+        Get-Archive "https://github.com/obsproject/obs-studio/releases/download/$release/OBS-Studio-$release-Windows-x64.zip" $archive '1b2d33a68e3177683ea16e317952d6174628b396e4470c2ecbec28ba7bd87824'
+    }
+    $root = Join-Path $PWD "Portable OBS $release"
+    if (!(Test-Path -LiteralPath "$root/portable_mode.txt")) {
+        New-Item -ItemType Directory -Path $root | Out-Null
+        & tar.exe -xf $archive -C $root
+        if ($LASTEXITCODE) { throw "Failed to extract OBS Studio $release" }
+        New-Item -ItemType File "$root/portable_mode.txt" | Out-Null
+    }
+    return $root
 }
 # Use the exports from the pinned official binary, never a developer's installation.
 & tar.exe -xf obs.zip bin/64bit/obs.dll

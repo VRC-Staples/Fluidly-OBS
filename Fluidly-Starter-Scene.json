@@ -1,0 +1,70 @@
+{
+  "name": "Fluidly Starter",
+  "version": 2,
+  "current_scene": "Fluidly",
+  "current_program_scene": "Fluidly",
+  "scene_order": [{ "name": "Fluidly" }],
+  "current_transition": "Fade",
+  "transition_duration": 300,
+  "transitions": [],
+  "groups": [],
+  "canvases": [],
+  "sources": [
+    {
+      "prev_ver": 537001986,
+      "name": "Fluidly Visualizer",
+      "uuid": "42de7e66-84f7-4bfc-b8c4-077c13d544c7",
+      "id": "fluidly_visualizer",
+      "versioned_id": "fluidly_visualizer",
+      "settings": {},
+      "mixers": 0
+    },
+    {
+      "prev_ver": 537001986,
+      "name": "Fluidly Now Playing",
+      "uuid": "b60378f7-6c86-4bbf-a88b-46576bc9fc2c",
+      "id": "fluidly_now_playing",
+      "versioned_id": "fluidly_now_playing",
+      "settings": {},
+      "mixers": 0
+    },
+    {
+      "prev_ver": 537001986,
+      "name": "Fluidly",
+      "uuid": "efa4e8a0-3342-4926-b306-3b961dd65464",
+      "id": "scene",
+      "versioned_id": "scene",
+      "mixers": 0,
+      "settings": {
+        "custom_size": false,
+        "id_counter": 2,
+        "items": [
+          {
+            "name": "Fluidly Visualizer",
+            "source_uuid": "42de7e66-84f7-4bfc-b8c4-077c13d544c7",
+            "id": 1,
+            "visible": true,
+            "align": 5,
+            "pos": { "x": 0.0, "y": 0.0 },
+            "scale": { "x": 1.0, "y": 1.0 },
+            "pos_rel": { "x": -1.7777777910232544, "y": -1.0 },
+            "scale_rel": { "x": 1.0, "y": 1.0 },
+            "scale_ref": { "x": 1920.0, "y": 1080.0 }
+          },
+          {
+            "name": "Fluidly Now Playing",
+            "source_uuid": "b60378f7-6c86-4bbf-a88b-46576bc9fc2c",
+            "id": 2,
+            "visible": true,
+            "align": 5,
+            "pos": { "x": 0.0, "y": 0.0 },
+            "scale": { "x": 1.0, "y": 1.0 },
+            "pos_rel": { "x": -1.7777777910232544, "y": -1.0 },
+            "scale_rel": { "x": 1.0, "y": 1.0 },
+            "scale_ref": { "x": 1920.0, "y": 1080.0 }
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -173,7 +173,7 @@ struct Overlay final : Source {
     {
         bool sample = preview && cursor.title.empty();
         title.set(sample ? "Fluidly" : cursor.title);
-        artist.set(sample ? "Spotify  /  Layout preview" : cursor.artist);
+        artist.set(sample ? "Layout preview" : cursor.artist);
     }
     void tick(float, bool changed) override { if (changed) populate(); }
     void render() override
@@ -250,7 +250,7 @@ bool obs_module_load()
         obs_properties_add_font(props, "title_font", "Title font and size");
         obs_properties_add_font(props, "artist_font", "Artist font and size");
         obs_properties_add_int_slider(props, "overlay_scale", "Overlay size (%)", 25, 200, 1);
-        obs_properties_add_bool(props, "preview", "Preview layout when Spotify is idle");
+        obs_properties_add_bool(props, "preview", "Preview when paused");
         return props;
     };
     obs_register_source(&overlay);

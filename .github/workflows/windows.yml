@@ -1,4 +1,4 @@
-name: Windows installer
+name: Windows packages
 on:
   workflow_dispatch:
   push:
@@ -15,16 +15,15 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
-      - name: Build and test against portable OBS
+      - name: Package and test OBS 32 and 33
         shell: pwsh
         run: |
           $v = (Get-Content VERSION -Raw).Trim()
           if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -ne "v$v") { throw 'Tag must match VERSION' }
-          ./Build.ps1 -ModuleOnly
-          git archive --format=zip --prefix="Fluidly-OBS-$v/" -o "dist/Fluidly-OBS-$v-source.zip" HEAD
-          if ($LASTEXITCODE) { throw 'Cannot package source' }
+          ./Build.ps1 -ModuleOnly -Release
+          "PACKAGE_DIR=dist/$v" >> $env:GITHUB_ENV
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: Fluidly-OBS-windows-x64
-          path: dist/*
+          path: ${{ env.PACKAGE_DIR }}/*
           if-no-files-found: error
