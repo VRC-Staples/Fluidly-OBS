@@ -20,6 +20,9 @@ internal static class Setup
     private const string Title = "Fluidly-OBS Setup";
     private const string Receipt = ".fluidly-obs-install";
     private const string ReceiptHeader = "Fluidly-OBS installer 1";
+    private const string PendingName = ".fluidly-obs-transaction";
+    private const string CommittedName = ".fluidly-obs-committed";
+    private const string JournalHeader = "Fluidly-OBS transaction 1";
     private static readonly string[] Payload = { "fluidly-obs.dll", "Fluidly-OBS.html", "LICENSE", "NOTICE.md" };
     private static readonly Assembly Package = Assembly.GetExecutingAssembly();
     private static readonly Version PackageVersion = Package.GetName().Version;
@@ -94,24 +97,27 @@ internal static class Setup
 
             int major;
             string obsRoot = LocateObs(options, out major);
-            var layout = new Layout(portable, obsRoot, major);
-            var alternate = new Layout(portable, obsRoot, major == 32 ? 33 : 32);
+            var layout = new Layout(portable, obsRoot, major == 0 ? 33 : major);
+            var alternate = new Layout(portable, obsRoot, layout.ObsMajor == 32 ? 33 : 32);
             Action action = options.Action;
             if (action == Action.Choose)
             {
                 Layout existing;
-                bool installed;
+                bool installed, interrupted;
                 using (var pins = layout.PinDirectories())
+                using (var journal = Journal.Open(layout, alternate, pins, false))
                 {
-                    existing = FindExistingLayout(layout, alternate, pins);
-                    using (var previous = Previous.Open(existing, pins, false)) installed = previous.Installed;
+                    interrupted = journal != null;
+                    existing = interrupted ? layout : FindExistingLayout(layout, alternate, pins);
+                    if (interrupted) installed = true; // Offer both actions; ownership is checked after recovery.
+                    else using (var previous = Previous.Open(existing, pins, false)) installed = previous.Installed;
                 }
-                action = Choose(existing, installed, major);
+                action = Choose(existing, installed, major, interrupted);
                 if (action == Action.Choose) return (int)Exit.Cancelled;
             }
 
             string result;
-            try { result = Apply(layout, alternate, obsRoot, action); }
+            try { result = Apply(layout, alternate, obsRoot, major, action); }
             catch (DestinationDenied)
             {
                 if (portable || admin || options.Silent) throw;
@@ -164,7 +170,7 @@ internal static class Setup
             throw new SetupError(Exit.Unsupported, "Windows 11 x64 is required.");
     }
 
-    private static Action Choose(Layout existing, bool installed, int major)
+    private static Action Choose(Layout existing, bool installed, int major, bool interrupted)
     {
         bool needsRemoval = existing.ObsMajor != major;
         string destination = existing.LegacyPortable ? existing.DataDirectory : existing.Directory;
@@ -183,7 +189,8 @@ internal static class Setup
             {
                 content.Controls.Add(new Label { AutoSize = true, MaximumSize = new System.Drawing.Size(440, 0),
                     Text = "Fluidly-OBS " + PackageVersion.ToString(3) + " for OBS " + major + "\r\n\r\n" + destination +
-                        (needsRemoval ? "\r\n\r\n" + MigrationMessage(existing.ObsMajor, major) : "") }, 0, 0);
+                        (interrupted ? "\r\n\r\nSetup will recover an interrupted operation before applying your choice." :
+                            needsRemoval ? "\r\n\r\n" + MigrationMessage(existing.ObsMajor, major) : "") }, 0, 0);
                 if (!needsRemoval)
                 {
                     var install = new Button { AutoSize = true, Text = installed ? "&Update" : "&Install", DialogResult = DialogResult.Yes };
@@ -214,7 +221,7 @@ internal static class Setup
             UseShellExecute = true,
             WorkingDirectory = Environment.GetFolderPath(Environment.SpecialFolder.System),
             Arguments = (action == Action.Remove ? "--uninstall" : "--install") +
-                (options.Silent ? " --silent" : "") + " --obs-root " + QuotePath(obsRoot)
+                (options.Silent ? " --silent" : "") + (obsRoot == null ? "" : " --obs-root " + QuotePath(obsRoot))
         };
         string executable = LocalPath(Package.Location);
         using (var pins = new Pins(null, null))
@@ -304,12 +311,14 @@ internal static class Setup
 
     private static string LocateObs(Options options, out int major)
     {
-        bool portable = options.PortableRoot != null;
+        bool portable = options.PortableRoot != null, remove = options.Action == Action.Remove;
         string requested = options.PortableRoot ?? options.ObsRoot;
         if (requested != null)
         {
             string root = LocalPath(requested);
-            using (var pins = new Pins(null, null)) major = ValidateObs(root, portable, pins);
+            using (var pins = new Pins(null, null))
+            using (PinObsRoot(root, portable, pins, remove))
+                major = ValidateObs(root, pins, remove);
             return root;
         }
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -319,7 +328,9 @@ internal static class Setup
             try
             {
                 string root = LocalPath(value);
-                using (var pins = new Pins(null, null)) major = ValidateObs(root, false, pins);
+                using (var pins = new Pins(null, null))
+                using (PinObsRoot(root, false, pins, false))
+                    major = ValidateObs(root, pins, false);
                 return root;
             }
             catch (SetupError) { }
@@ -327,41 +338,64 @@ internal static class Setup
             catch (Win32Exception) { }
             catch (UnauthorizedAccessException) { }
         }
+        if (remove)
+        {
+            // There is exactly one standard destination; OBS discovery does not authorize it.
+            major = 0;
+            return null;
+        }
         throw new SetupError(Exit.Unsupported, "OBS Studio 32 or 33 x64 was not found. Install OBS with Browser and Text sources, or use --obs-root PATH.");
     }
 
     private static string ObsExe(string root) { return Path.Combine(root, @"bin\64bit\obs64.exe"); }
 
-    private static int ValidateObs(string root, bool portable, Pins pins)
+    private static SafeFileHandle PinObsRoot(string root, bool portable, Pins pins, bool remove)
     {
+        if (root == null) return null;
+        if (!pins.Pin(root, false) && (portable || !remove)) throw UnsupportedObs(root);
+        if (!portable) return null;
+        var marker = OpenFile(pins, Path.Combine(root, "portable_mode.txt"), Native.Read, Native.ShareRead, false, false);
+        if (marker == null)
+            throw new SetupError(Exit.Unsupported, "Portable OBS requires portable_mode.txt in:\r\n" + root);
+        return marker;
+    }
+
+    private static SafeFileHandle OpenObsExe(string root, Pins pins, uint share)
+    {
+        if (root == null) return null;
         string exe = ObsExe(root);
-        if (!pins.Pin(Path.GetDirectoryName(exe), false)) throw UnsupportedObs(root);
-        if (portable)
+        return pins.Pin(Path.GetDirectoryName(exe), false) ? OpenFile(pins, exe, Native.Read, share, false, false) : null;
+    }
+
+    // Zero means only files were missing, not that an unsafe or unsupported OBS binary was accepted.
+    private static int ValidateObs(string root, Pins pins, bool allowMissing)
+    {
+        using (var binary = OpenObsExe(root, pins, Native.ShareRead))
         {
-            using (var marker = OpenFile(pins, Path.Combine(root, "portable_mode.txt"), Native.Read, Native.ShareRead, false, false))
-                if (marker == null)
-                    throw new SetupError(Exit.Unsupported, "Portable OBS requires portable_mode.txt in:\r\n" + root);
-        }
-        using (var binary = OpenFile(pins, exe, Native.Read, Native.ShareRead, false, false))
-        {
+            if (binary == null && allowMissing) return 0;
             if (binary == null || !IsX64(binary)) throw UnsupportedObs(root);
             // Read the fixed version resource; no executable or module is loaded.
-            int major = FileVersionInfo.GetVersionInfo(exe).FileMajorPart;
+            int major = FileVersionInfo.GetVersionInfo(ObsExe(root)).FileMajorPart;
             if (major != 32 && major != 33) throw UnsupportedObs(root);
+            bool missing = false;
             foreach (string name in new[] { "obs-browser", "obs-text" })
             {
                 string modules = major == 32 ? Path.Combine(root, @"obs-plugins\64bit") : Path.Combine(root, "core", name);
-                if (!pins.Pin(modules, false)) throw UnsupportedObs(root);
-                using (var module = OpenFile(pins, Path.Combine(modules, name + ".dll"), Native.Read, Native.ShareRead, false, false))
-                    if (module == null || !IsX64(module)) throw UnsupportedObs(root);
+                using (var module = pins.Pin(modules, false) ?
+                    OpenFile(pins, Path.Combine(modules, name + ".dll"), Native.Read, Native.ShareRead, false, false) : null)
+                {
+                    if (module == null && allowMissing) missing = true;
+                    else if (module == null || !IsX64(module)) throw UnsupportedObs(root);
+                }
             }
-            return major;
+            return missing ? 0 : major;
         }
     }
 
     private static SetupError UnsupportedObs(string root)
     {
-        return new SetupError(Exit.Unsupported, "Expected OBS Studio 32 or 33 x64 with Browser and Text sources at:\r\n" + root);
+        return new SetupError(Exit.Unsupported, root == null ? "OBS was not found and there is no verified Fluidly-OBS installation to remove." :
+            "Expected OBS Studio 32 or 33 x64 with Browser and Text sources at:\r\n" + root);
     }
 
     private static bool IsX64(SafeFileHandle file)
@@ -434,7 +468,7 @@ internal static class Setup
         return "Remove the OBS " + previous + " layout with this Setup (Remove or --uninstall), then run Setup again to install for OBS " + current + ".";
     }
 
-    private static string Apply(Layout layout, Layout alternate, string obsRoot, Action action)
+    private static string Apply(Layout layout, Layout alternate, string obsRoot, int major, Action action)
     {
         using (var mutex = new System.Threading.Mutex(false, @"Global\Fluidly-OBS-Setup-AE4B6864-C4B2-4D57-8D1E-E05C37948F11"))
         {
@@ -442,25 +476,27 @@ internal static class Setup
             {
                 if (!mutex.WaitOne(0)) throw new SetupError(Exit.Busy, "Another Fluidly-OBS installer is running.");
             }
-            catch (System.Threading.AbandonedMutexException) { /* The receipt is revalidated before use. */ }
-            try { return ApplyLocked(layout, alternate, obsRoot, action); }
+            catch (System.Threading.AbandonedMutexException) { /* Inspect the same journal as after any other restart. */ }
+            try { return ApplyLocked(layout, alternate, obsRoot, major, action); }
             finally { mutex.ReleaseMutex(); }
         }
     }
 
-    private static string ApplyLocked(Layout layout, Layout alternate, string obsRoot, Action action)
+    private static string ApplyLocked(Layout layout, Layout alternate, string obsRoot, int major, Action action)
     {
         CheckObsStopped();
+        bool remove = action == Action.Remove;
         using (var obs = new Pins(null, null))
+        using (PinObsRoot(obsRoot, layout.Portable, obs, remove))
         {
-            if (ValidateObs(obsRoot, layout.Portable, obs) != layout.ObsMajor)
+            if (ValidateObs(obsRoot, obs, remove) != major)
                 throw new SetupError(Exit.Unsupported, "The OBS version changed. Run Setup again.");
-            using (var exe = OpenFile(obs, ObsExe(obsRoot), Native.Read, 0, false, false))
+            using (var exe = OpenObsExe(obsRoot, obs, 0))
             using (var target = layout.PinDirectories())
             {
-                if (exe == null) throw UnsupportedObs(obsRoot);
+                if (exe == null && major != 0) throw UnsupportedObs(obsRoot);
                 CheckObsStopped();
-                bool remove = action == Action.Remove;
+                bool recovered = Recover(layout, alternate, target);
                 if (!remove && !layout.Portable)
                 {
                     string rootBinary = Path.Combine(obsRoot, @"obs-plugins\64bit", Payload[0]);
@@ -478,25 +514,61 @@ internal static class Setup
                 try { previous = Previous.Open(existing, target, true); }
                 catch (DestinationDenied)
                 {
-                    // Do not ask for elevation to touch files we cannot establish we own.
-                    using (Previous.Open(existing, target, false)) { }
+                    // Do not elevate for unverified files, or just to report a downgrade.
+                    using (var check = Previous.Open(existing, target, false))
+                        if (!remove) RejectDowngrade(check);
                     throw;
                 }
-                using (previous)
+
+                bool started = false;
+                try
                 {
-                    if (remove && !previous.Installed) return "Fluidly-OBS is not installed here.";
-                    if (!remove)
+                    using (previous)
                     {
-                        target.Pin(layout.BinaryDirectory, true);
-                        target.Pin(layout.DataDirectory, true);
+                        if (remove && !previous.Installed)
+                        {
+                            if (major == 0 && !recovered) throw UnsupportedObs(obsRoot);
+                            return "Fluidly-OBS is not installed here.";
+                        }
+                        if (!remove)
+                        {
+                            RejectDowngrade(previous);
+                            target.Pin(layout.BinaryDirectory, true);
+                            target.Pin(layout.DataDirectory, true);
+                        }
+                        started = true;
+                        Transaction(existing, target, previous, remove);
                     }
-                    Transaction(existing, target, previous, remove);
-                    if (!remove) return "Fluidly-OBS installed.";
-                    return needsRemoval ? "Fluidly-OBS removed. Run Setup again to install for OBS " + layout.ObsMajor + "." :
-                        "Fluidly-OBS removed.";
                 }
+                catch (Exception original)
+                {
+                    if (started)
+                    {
+                        try { Recover(layout, alternate, target); }
+                        catch (Exception repair)
+                        {
+                            var setup = repair as SetupError;
+                            throw new SetupError(setup == null ? Exit.Failure : setup.Code,
+                                original.Message + "\r\n\r\n" + repair.Message);
+                        }
+                    }
+                    throw;
+                }
+                if (!remove) return "Fluidly-OBS installed.";
+                return needsRemoval && major != 0 ? "Fluidly-OBS removed. Run Setup again to install for OBS " + major + "." :
+                    "Fluidly-OBS removed.";
             }
         }
+    }
+
+    private static void RejectDowngrade(Previous previous)
+    {
+        if (!previous.Installed) return;
+        Version version = previous.Version;
+        var normalized = new Version(version.Major, version.Minor, Math.Max(0, version.Build), Math.Max(0, version.Revision));
+        if (normalized > PackageVersion)
+            throw new SetupError(Exit.Conflict, "Fluidly-OBS " + previous.Version + " is already installed. " +
+                "This Setup cannot install older version " + PackageVersion + ". Use the same or a newer Setup.");
     }
 
     private static void CheckObsStopped()
@@ -513,6 +585,8 @@ internal static class Setup
     {
         public readonly SafeFileHandle[] Files = new SafeFileHandle[Payload.Length + 1];
         public bool Installed { get { return Files[Payload.Length] != null; } }
+        public Version Version;
+        public string[] Hashes;
 
         public static Previous Open(Layout layout, Pins pins, bool modify)
         {
@@ -523,20 +597,21 @@ internal static class Setup
                 bool hasData = pins.Pin(layout.DataDirectory, false);
                 int receipt = Payload.Length;
                 uint access = Native.Read | (modify ? Native.Delete : 0);
-                if (hasData) previous.Files[receipt] = OpenFile(pins, layout.Files[receipt], access, Native.ShareRead, true, modify);
-                string[] hashes = null;
-                if (previous.Installed)
-                {
-                    if (!layout.Portable) RequireTrusted(previous.Files[receipt], layout.Files[receipt]);
-                    hashes = ReadReceipt(previous.Files[receipt], layout.Files[receipt]);
-                }
+                uint share = modify ? 0 : Native.ShareRead;
+                if (hasData) previous.Files[receipt] = OpenFile(pins, layout.Files[receipt], access, share, true, modify);
                 using (var sha = SHA256.Create())
                 {
+                    if (previous.Installed)
+                    {
+                        if (!layout.Portable) RequireTrusted(previous.Files[receipt], layout.Files[receipt]);
+                        previous.Hashes = ReadReceipt(previous.Files[receipt], layout.Files[receipt], out previous.Version);
+                        previous.Hashes[receipt] = Hash(sha, previous.Files[receipt]);
+                    }
                     for (int i = 0; i < Payload.Length; ++i)
                     {
                         if (i == 0 ? hasBin : hasData)
                             previous.Files[i] = OpenFile(pins, layout.Files[i], previous.Installed ? access : Native.Read,
-                                Native.ShareRead, true, modify && previous.Installed);
+                                previous.Installed ? share : Native.ShareRead, true, modify && previous.Installed);
                         var file = previous.Files[i];
                         if (!previous.Installed)
                         {
@@ -546,7 +621,7 @@ internal static class Setup
                         {
                             if (file == null) throw Conflict(layout.Files[i]);
                             if (!layout.Portable) RequireTrusted(file, layout.Files[i]);
-                            if (!String.Equals(Hash(sha, file), hashes[i], StringComparison.Ordinal)) throw Conflict(layout.Files[i]);
+                            if (Hash(sha, file) != previous.Hashes[i]) throw Conflict(layout.Files[i]);
                         }
                     }
                 }
@@ -566,25 +641,42 @@ internal static class Setup
         return new SetupError(Exit.Conflict, "Setup cannot manage these Fluidly-OBS files. Check for a manual install or changed files:\r\n" + path);
     }
 
-    private static string[] ReadReceipt(SafeFileHandle file, string path)
+    private static string ReadAscii(SafeFileHandle file, int limit, string path)
     {
         using (var stream = new FileStream(new SafeFileHandle(file.DangerousGetHandle(), false), FileAccess.Read))
         using (var reader = new BinaryReader(stream))
         {
-            if (stream.Length > 512) throw Conflict(path);
-            string[] lines = Encoding.ASCII.GetString(reader.ReadBytes((int)stream.Length)).Split('\n');
-            Version ignored;
-            if (lines.Length != Payload.Length + 3 || lines[0] != ReceiptHeader ||
-                !Version.TryParse(lines[1], out ignored) || lines[lines.Length - 1].Length != 0) throw Conflict(path);
-            var hashes = new string[Payload.Length];
-            for (int i = 0; i < hashes.Length; ++i)
-            {
-                string hash = lines[i + 2];
-                if (hash.Length != 64 || hash.Trim("0123456789abcdef".ToCharArray()).Length != 0) throw Conflict(path);
-                hashes[i] = hash;
-            }
-            return hashes;
+            stream.Position = 0;
+            if (stream.Length > limit) throw Conflict(path);
+            return Encoding.ASCII.GetString(reader.ReadBytes((int)stream.Length));
         }
+    }
+
+    private static bool IsHex(string value, int length)
+    {
+        if (value.Length != length) return false;
+        foreach (char c in value)
+            if ((c < '0' || c > '9') && (c < 'a' || c > 'f')) return false;
+        return true;
+    }
+
+    private static string[] ReadReceipt(SafeFileHandle file, string path, out Version version)
+    {
+        string[] lines = ReadAscii(file, 512, path).Split('\n');
+        if (lines.Length != Payload.Length + 3 || lines[0] != ReceiptHeader ||
+            !Version.TryParse(lines[1], out version) || lines[lines.Length - 1].Length != 0) throw Conflict(path);
+        var hashes = new string[Payload.Length + 1];
+        for (int i = 0; i < Payload.Length; ++i)
+        {
+            hashes[i] = lines[i + 2];
+            if (!IsHex(hashes[i], 64)) throw Conflict(path);
+        }
+        return hashes;
+    }
+
+    private static string HexHash(byte[] digest)
+    {
+        return BitConverter.ToString(digest).Replace("-", "").ToLowerInvariant();
     }
 
     private static string Hash(SHA256 sha, SafeFileHandle file)
@@ -592,24 +684,29 @@ internal static class Setup
         using (var stream = new FileStream(new SafeFileHandle(file.DangerousGetHandle(), false), FileAccess.Read))
         {
             stream.Position = 0;
-            return BitConverter.ToString(sha.ComputeHash(stream)).Replace("-", "").ToLowerInvariant();
+            return HexHash(sha.ComputeHash(stream));
         }
     }
 
-    private static string TempName(string adjacent, string extension)
+    private static string WorkPath(string adjacent, string id, string suffix)
     {
-        return Path.Combine(Path.GetDirectoryName(adjacent), ".fluidly-obs-" + Guid.NewGuid().ToString("N") + extension);
+        return Path.Combine(Path.GetDirectoryName(adjacent), ".fluidly-obs-" + id + "-" + suffix);
     }
 
     private sealed class Stage : IDisposable
     {
         public readonly string Path;
         public readonly SafeFileHandle File;
-        public Stage(string adjacent, Pins pins)
+        public Stage(string path, Pins pins)
         {
-            Path = TempName(adjacent, ".tmp");
-            File = pins.Open(Path, Native.Read | Native.Write | Native.Delete, 0, Native.CreateNew, Native.NonDirectory,
-                pins.Creation, true);
+            Path = path;
+            File = pins.Open(path, Native.Read | Native.Write | Native.Delete, 0, Native.CreateNew,
+                Native.NonDirectory | Native.WriteThrough, pins.Creation, true);
+        }
+
+        public void Write(byte[] bytes)
+        {
+            using (var source = new MemoryStream(bytes, false)) Write(source);
         }
 
         public void Write(Stream source)
@@ -624,85 +721,292 @@ internal static class Setup
         public void Dispose() { File.Dispose(); }
     }
 
-    private static void Transaction(Layout layout, Pins pins, Previous previous, bool remove)
+    private static string StagePath(Layout layout, string id, int i) { return WorkPath(layout.Files[i], id, i + ".tmp"); }
+    private static string BackupPath(Layout layout, string id, int i) { return WorkPath(layout.Files[i], id, i + ".bak"); }
+
+    private sealed class Journal : IDisposable
     {
-        var stages = new Stage[layout.Files.Length];
-        var backups = new string[layout.Files.Length];
-        try
+        private readonly Layout layout;
+        private readonly SafeFileHandle file;
+        private readonly string path, id;
+        private readonly bool committed;
+        private readonly string[] before, after;
+
+        private Journal(Layout layout, SafeFileHandle file, string path, bool committed, string id, string[] before, string[] after)
         {
-            if (!remove)
+            this.layout = layout;
+            this.file = file;
+            this.path = path;
+            this.committed = committed;
+            this.id = id;
+            this.before = before;
+            this.after = after;
+        }
+
+        public static byte[] Contents(SHA256 sha, Layout layout, string id, string[] before, string[] after)
+        {
+            string body = JournalHeader + "\n" + id + "\n" + layout.ObsMajor + "\n" +
+                (before == null ? "-" : String.Join(" ", before)) + "\n" +
+                (after == null ? "-" : String.Join(" ", after)) + "\n";
+            return Encoding.ASCII.GetBytes(body + HexHash(sha.ComputeHash(Encoding.ASCII.GetBytes(body))) + "\n");
+        }
+
+        private static string[] ParseHashes(string line, string path)
+        {
+            if (line == "-") return null;
+            string[] hashes = line.Split(' ');
+            if (hashes.Length != Payload.Length + 1) throw Conflict(path);
+            foreach (string hash in hashes) if (!IsHex(hash, 64)) throw Conflict(path);
+            return hashes;
+        }
+
+        public static Journal Open(Layout layout, Layout alternate, Pins pins, bool modify)
+        {
+            Journal found = null;
+            try
             {
-                var receipt = new StringBuilder(ReceiptHeader).Append('\n').Append(PackageVersion).Append('\n');
+                foreach (Layout location in layout.Portable ? new[] { layout, alternate } : new[] { layout })
+                {
+                    if (!pins.Pin(location.DataDirectory, false)) continue;
+                    foreach (string name in new[] { PendingName, CommittedName })
+                    {
+                        string path = Path.Combine(location.DataDirectory, name);
+                        SafeFileHandle file = OpenManaged(location, pins, path, modify);
+                        if (file == null) continue;
+                        try
+                        {
+                            if (found != null) throw Conflict(path);
+                            string[] lines = ReadAscii(file, 1024, path).Split('\n');
+                            if (lines.Length != 7 || lines[0] != JournalHeader || !IsHex(lines[1], 32) || lines[6] != "")
+                                throw Conflict(path);
+                            Layout selected = lines[2] == layout.ObsMajor.ToString() ? layout :
+                                lines[2] == alternate.ObsMajor.ToString() ? alternate : null;
+                            if (selected == null || location.DataDirectory != selected.DataDirectory) throw Conflict(path);
+                            byte[] body = Encoding.ASCII.GetBytes(String.Join("\n", lines, 0, 5) + "\n");
+                            using (var sha = SHA256.Create())
+                                if (HexHash(sha.ComputeHash(body)) != lines[5]) throw Conflict(path);
+                            string[] before = ParseHashes(lines[3], path), after = ParseHashes(lines[4], path);
+                            if (before == null && after == null) throw Conflict(path);
+                            found = new Journal(selected, file, path, name == CommittedName, lines[1], before, after);
+                            file = null;
+                        }
+                        finally { if (file != null) file.Dispose(); }
+                    }
+                }
+                return found;
+            }
+            catch { if (found != null) found.Dispose(); throw; }
+        }
+
+        private static SafeFileHandle OpenManaged(Layout layout, Pins pins, string path, bool modify)
+        {
+            SafeFileHandle result = OpenFile(pins, path, Native.Read | (modify ? Native.Delete : 0),
+                modify ? 0 : Native.ShareRead, true, modify);
+            try
+            {
+                if (result != null && !layout.Portable) RequireTrusted(result, path);
+                return result;
+            }
+            catch { if (result != null) result.Dispose(); throw; }
+        }
+
+        private string OpenRecovery(Pins pins, SHA256 sha, string path, bool modify, out SafeFileHandle handle)
+        {
+            handle = OpenManaged(layout, pins, path, modify);
+            return handle == null ? null : Hash(sha, handle);
+        }
+
+        private static string Expected(string[] hashes, int i) { return hashes == null ? null : hashes[i]; }
+
+        private static void VerifyReceipt(SafeFileHandle file, string path, string[] expected)
+        {
+            if (file == null) return;
+            Version ignored;
+            string[] hashes = ReadReceipt(file, path, out ignored);
+            for (int i = 0; i < Payload.Length; ++i)
+                if (hashes[i] != expected[i]) throw Conflict(path);
+        }
+
+        public void Resolve(Pins pins, bool modify)
+        {
+            bool hasBin = pins.Pin(layout.BinaryDirectory, false);
+            int count = layout.Files.Length;
+            var live = new SafeFileHandle[count];
+            var backup = new SafeFileHandle[count];
+            var stage = new SafeFileHandle[count];
+            var discardLive = new bool[count];
+            try
+            {
                 using (var sha = SHA256.Create())
                 {
+                    // Pin every candidate and validate all hashes before changing any path.
+                    for (int i = 0; i < count; ++i)
+                    {
+                        string old = Expected(before, i), next = Expected(after, i);
+                        string current = null, saved = null, staged = null;
+                        string livePath = layout.Files[i], backupPath = BackupPath(layout, id, i), stagePath = StagePath(layout, id, i);
+                        if (i != 0 || hasBin)
+                        {
+                            current = OpenRecovery(pins, sha, livePath, modify, out live[i]);
+                            saved = OpenRecovery(pins, sha, backupPath, modify, out backup[i]);
+                            staged = OpenRecovery(pins, sha, stagePath, modify, out stage[i]);
+                        }
+
+                        if (saved != null && saved != old) throw Conflict(backupPath);
+                        if (staged != null && (committed || staged != next)) throw Conflict(stagePath);
+                        // Pending backups are only consumed by rollback, which restores them to the live name.
+                        bool oldInPlace = !committed && saved == null && old != null;
+                        bool expectedLive = committed ? current == next : oldInPlace ? current == old : current == null || current == next;
+                        if (!expectedLive) throw Conflict(livePath);
+                        discardLive[i] = !committed && !oldInPlace && current != null;
+                        if (discardLive[i] && staged != null) throw Conflict(stagePath);
+
+                        if (i == Payload.Length)
+                        {
+                            VerifyReceipt(live[i], livePath, oldInPlace ? before : after);
+                            VerifyReceipt(backup[i], backupPath, before);
+                            VerifyReceipt(stage[i], stagePath, after);
+                        }
+                    }
+                }
+                if (!modify) return;
+
+                CheckObsStopped();
+                for (int i = 0; i < count; ++i)
+                {
+                    if (discardLive[i]) DeleteAndClose(live[i], layout.Files[i]);
+                    if (stage[i] != null) DeleteAndClose(stage[i], StagePath(layout, id, i));
+                    if (committed && backup[i] != null) DeleteAndClose(backup[i], BackupPath(layout, id, i));
+                }
+                if (!committed)
+                {
+                    // Restore the loadable binary last. A second interruption can repeat this preflight.
+                    for (int i = 1; i < count; ++i)
+                        if (backup[i] != null) Native.Rename(backup[i], layout.Files[i]);
+                    if (backup[0] != null) Native.Rename(backup[0], layout.Files[0]);
+                }
+                Native.DeleteFile(file, path);
+            }
+            finally
+            {
+                foreach (SafeFileHandle handle in stage) if (handle != null) handle.Dispose();
+                foreach (SafeFileHandle handle in backup) if (handle != null) handle.Dispose();
+                foreach (SafeFileHandle handle in live) if (handle != null) handle.Dispose();
+            }
+        }
+
+        public void Dispose() { file.Dispose(); }
+    }
+
+    private static void DeleteAndClose(SafeFileHandle file, string path)
+    {
+        Native.DeleteFile(file, path);
+        file.Dispose();
+    }
+
+    private static bool Recover(Layout layout, Layout alternate, Pins pins)
+    {
+        try
+        {
+            using (var journal = Journal.Open(layout, alternate, pins, true))
+            {
+                if (journal == null) return false;
+                journal.Resolve(pins, true);
+                return true;
+            }
+        }
+        catch (DestinationDenied)
+        {
+            using (var journal = Journal.Open(layout, alternate, pins, false))
+                if (journal != null) journal.Resolve(pins, false);
+            throw;
+        }
+        catch (SetupError error)
+        {
+            if (error.Code != Exit.Conflict) throw;
+            throw new SetupError(Exit.Conflict, "Recovery stopped because a transaction record or one of its files could not be verified. " +
+                "Keep the transaction records and backups. Restore the expected files from a known-good backup before retrying.\r\n\r\n" +
+                error.Message);
+        }
+    }
+
+    private static void Transaction(Layout layout, Pins pins, Previous previous, bool remove)
+    {
+        string id = Guid.NewGuid().ToString("N");
+        var stages = new Stage[layout.Files.Length];
+        Stage journal = null;
+        bool prepared = false;
+        try
+        {
+            using (var sha = SHA256.Create())
+            {
+                string[] next = null;
+                if (!remove)
+                {
+                    next = new string[stages.Length];
+                    var receipt = new StringBuilder(ReceiptHeader).Append('\n').Append(PackageVersion).Append('\n');
                     for (int i = 0; i < Payload.Length; ++i)
                     {
                         using (Stream resource = Package.GetManifestResourceStream(Payload[i]))
                         {
                             if (resource == null) throw new InvalidDataException("Missing installer resource: " + Payload[i]);
-                            stages[i] = new Stage(layout.Files[i], pins);
+                            stages[i] = new Stage(StagePath(layout, id, i), pins);
                             stages[i].Write(resource);
-                            receipt.Append(Hash(sha, stages[i].File)).Append('\n');
+                            next[i] = Hash(sha, stages[i].File);
+                            receipt.Append(next[i]).Append('\n');
                         }
                     }
+                    int last = Payload.Length;
+                    stages[last] = new Stage(StagePath(layout, id, last), pins);
+                    stages[last].Write(Encoding.ASCII.GetBytes(receipt.ToString()));
+                    next[last] = Hash(sha, stages[last].File);
                 }
-                stages[Payload.Length] = new Stage(layout.Files[Payload.Length], pins);
-                using (var contents = new MemoryStream(Encoding.ASCII.GetBytes(receipt.ToString()))) stages[Payload.Length].Write(contents);
+                journal = new Stage(WorkPath(layout.Files[Payload.Length], id, "journal.tmp"), pins);
+                journal.Write(Journal.Contents(sha, layout, id, previous.Hashes, next));
             }
+
             CheckObsStopped();
+            // No live mutation before the complete intent is published. An unpublished draft
+            // has a unique name and is never used for recovery or mistaken for managed payload.
+            string pending = Path.Combine(layout.DataDirectory, PendingName);
+            Native.Rename(journal.File, pending);
+            prepared = true;
+            Native.Flush(journal.File, pending);
             if (previous.Installed)
             {
-                for (int i = 0; i < backups.Length; ++i)
-                {
-                    string backup = TempName(layout.Files[i], ".bak");
-                    Native.Rename(previous.Files[i], backup);
-                    backups[i] = backup;
-                }
+                for (int i = 0; i < layout.Files.Length; ++i)
+                    Native.Rename(previous.Files[i], BackupPath(layout, id, i));
             }
             if (!remove)
             {
-                // Publish the data before the loadable DLL; the receipt is the final commit marker.
                 for (int i = 1; i < Payload.Length; ++i) Native.Rename(stages[i].File, layout.Files[i]);
                 Native.Rename(stages[0].File, layout.Files[0]);
                 Native.Rename(stages[Payload.Length].File, layout.Files[Payload.Length]);
             }
+
+            // The journal rename commits even a removal. Keep the marker until cleanup finishes.
+            string committed = Path.Combine(layout.DataDirectory, CommittedName);
+            Native.Rename(journal.File, committed);
+            Native.Flush(journal.File, committed);
+            if (previous.Installed)
+                for (int i = 0; i < layout.Files.Length; ++i)
+                    DeleteAndClose(previous.Files[i], BackupPath(layout, id, i));
+            Native.DeleteFile(journal.File, committed);
         }
-        catch (Exception original)
+        catch
         {
-            // Handles identify the exact staged files even after rename. Never delete or replace by path.
-            var problems = new List<string>();
-            for (int i = 0; i < stages.Length; ++i)
+            if (!prepared)
             {
-                if (stages[i] == null) continue;
-                try { Native.DeleteFile(stages[i].File, layout.Files[i]); }
-                catch (Win32Exception error) { problems.Add(error.Message + " (staged as " + stages[i].Path + ")"); }
-                finally { stages[i].Dispose(); }
+                if (journal != null) Native.DeleteFile(journal.File, journal.Path);
+                foreach (Stage stage in stages) if (stage != null) Native.DeleteFile(stage.File, stage.Path);
             }
-            for (int n = 0; n < backups.Length; ++n)
-            {
-                int i = n == backups.Length - 1 ? 0 : n + 1; // Restore the loadable binary last.
-                if (backups[i] == null) continue;
-                try { Native.Rename(previous.Files[i], layout.Files[i]); }
-                catch (Win32Exception error) { problems.Add(error.Message + " (original kept at " + backups[i] + ")"); }
-            }
-            if (problems.Count != 0)
-                throw new SetupError(Exit.Failure, "Setup failed and could not fully roll back: " + original.Message + "\r\n" + String.Join("\r\n", problems));
             throw;
         }
         finally
         {
+            if (journal != null) journal.Dispose();
             foreach (Stage stage in stages) if (stage != null) stage.Dispose();
         }
-
-        var retained = new List<string>();
-        for (int i = 0; i < backups.Length; ++i)
-        {
-            if (backups[i] == null) continue;
-            try { Native.DeleteFile(previous.Files[i], backups[i]); }
-            catch (Win32Exception error) { retained.Add(error.Message); }
-        }
-        if (retained.Count != 0)
-            throw new SetupError(Exit.Failure, "Changes were committed, but old backups could not be deleted:\r\n" + String.Join("\r\n", retained));
     }
 
     private static SafeFileHandle OpenFile(Pins pins, string path, uint access, uint share, bool managed, bool destinationWrite)
@@ -829,7 +1133,7 @@ internal static class Setup
         public const ushort Amd64 = 0x8664;
         public const uint Read = 0x80000000, Write = 0x40000000, Delete = 0x00010000, ReadControl = 0x00020000, ReadAttributes = 0x80;
         public const uint ShareRead = 1, OpenExisting = 1, CreateNew = 2, OpenOrCreate = 3;
-        public const uint Directory = 1, NonDirectory = 0x40;
+        public const uint Directory = 1, NonDirectory = 0x40, WriteThrough = 2;
         private const uint BackupSemantics = 0x02000000, OpenReparsePoint = 0x00200000;
         public const uint ReparseAttribute = 0x400, DirectoryAttribute = 0x10, ReadOnlyAttribute = 1;
 
@@ -885,6 +1189,7 @@ internal static class Setup
         private static extern bool GetKernelObjectSecurity(SafeFileHandle file, int securityInformation, byte[] descriptor, int size, out int required);
         [DllImport("kernel32.dll", SetLastError = true)]
         private static extern bool SetFileInformationByHandle(SafeFileHandle file, int kind, ref byte data, int size);
+        [DllImport("kernel32.dll", SetLastError = true)] private static extern bool FlushFileBuffers(SafeFileHandle file);
 
         public static SafeFileHandle OpenDrive(string path, uint access)
         {
@@ -982,6 +1287,11 @@ internal static class Setup
                 if (status < 0) throw Error(RtlNtStatusToDosError(status), path, false);
             }
             finally { Marshal.FreeHGlobal(buffer); }
+        }
+
+        public static void Flush(SafeFileHandle file, string path)
+        {
+            if (!FlushFileBuffers(file)) throw Error(Marshal.GetLastWin32Error(), path, false);
         }
 
         public static void DeleteFile(SafeFileHandle file, string path)

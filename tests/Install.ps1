@@ -49,6 +49,9 @@ $obsFiles = @($obsExe, $browserModule, $textModule)
 $dataFiles = @('Fluidly-OBS.html', 'LICENSE', 'NOTICE.md', '.fluidly-obs-install')
 $installed = @($binary) + ($dataFiles | ForEach-Object { "$dataDir\$_" })
 $inactive = @($alternateBinary) + ($dataFiles | ForEach-Object { "$alternateData\$_" })
+$fixture = Join-Path $temp 'Packaged payload'
+$pending = "$dataDir\.fluidly-obs-transaction"
+$committed = "$dataDir\.fluidly-obs-committed"
 
 function Invoke-Setup {
     param([string] $Root, [int] $Expected, [string] $Case, [switch] $Remove)
@@ -95,8 +98,80 @@ function Assert-NoTransactionFiles {
     foreach ($dir in @([IO.Path]::GetDirectoryName($binary), $dataDir, [IO.Path]::GetDirectoryName($alternateBinary), $alternateData)) {
         $path = Join-Path $root $dir
         if (-not (Test-Path -LiteralPath $path)) { continue }
-        $entries = @(Get-ChildItem -LiteralPath $path -Force | Where-Object Name -Match '^\.fluidly-obs-.+\.(tmp|bak)$')
+        $entries = @(Get-ChildItem -LiteralPath $path -Force |
+            Where-Object Name -Match '^\.fluidly-obs-(transaction$|committed$|.+\.(tmp|bak)$)')
         if ($entries.Count -ne 0) { throw "Unexpected transaction files in $dir" }
+    }
+}
+
+function Invoke-RecoveryCase([string] $Name, [scriptblock] $Run) {
+    $root = Join-Path $temp $Name
+    foreach ($rel in $obsFiles + $unrelated + $installed) {
+        [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName((Join-Path $root $rel))) | Out-Null
+    }
+    foreach ($rel in $obsFiles) { [IO.File]::Copy((Join-Path $source $rel), (Join-Path $root $rel)) }
+    foreach ($rel in $unrelated) { [IO.File]::WriteAllText((Join-Path $root $rel), "keep: $rel") }
+    [IO.File]::WriteAllText((Join-Path $root $marker), '')
+    $baseline = Get-Hashes ($obsFiles + $unrelated + $marker)
+    & $Run
+    Assert-NoTransactionFiles
+    Assert-Unchanged $baseline
+}
+
+function Get-FixtureHashLine([switch] $Live) {
+    $hashes = for ($i = 0; $i -lt $installed.Count; $i++) {
+        $path = if ($Live) { Join-Path $root $installed[$i] } else { Join-Path $fixture "$i" }
+        (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()
+    }
+    $hashes -join ' '
+}
+
+function Copy-Fixture([string] $Version, [switch] $DifferentLicense) {
+    for ($i = 0; $i -lt $installed.Count; $i++) {
+        [IO.File]::Copy((Join-Path $fixture "$i"), (Join-Path $root $installed[$i]))
+    }
+    $receiptPath = Join-Path $root $installed[-1]
+    $lines = [IO.File]::ReadAllLines($receiptPath)
+    if ($Version) { $lines[1] = $Version }
+    if ($DifferentLicense) {
+        $licensePath = Join-Path $root "$dataDir\LICENSE"
+        [IO.File]::WriteAllText($licensePath, 'License bytes from the installed version.')
+        $lines[4] = (Get-FileHash -LiteralPath $licensePath -Algorithm SHA256).Hash.ToLowerInvariant()
+    }
+    [IO.File]::WriteAllText($receiptPath, ($lines -join "`n") + "`n", [Text.Encoding]::ASCII)
+}
+
+function Get-WorkFile([int] $Index, [string] $Id, [string] $Extension) {
+    Join-Path ([IO.Path]::GetDirectoryName($installed[$Index])) ".fluidly-obs-$Id-$Index.$Extension"
+}
+
+function Write-Transaction([string] $Id, [string] $Before, [string] $After, [string] $Record = $pending) {
+    # Build a durable checkpoint using only real payload/receipt bytes, without adding hooks to Setup.
+    $body = "Fluidly-OBS transaction 1`n$Id`n$major`n$Before`n$After`n"
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try {
+        $checksum = [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::ASCII.GetBytes($body))).Replace('-', '').ToLowerInvariant()
+    } finally {
+        $sha.Dispose()
+    }
+    [IO.File]::WriteAllText((Join-Path $root $Record), "$body$checksum`n", [Text.Encoding]::ASCII)
+}
+
+function Copy-Stages([string] $Id) {
+    for ($i = 0; $i -lt $installed.Count; $i++) {
+        [IO.File]::Copy((Join-Path $fixture "$i"), (Join-Path $root (Get-WorkFile $i $Id 'tmp')))
+    }
+}
+
+function Move-ToBackup([string] $Id, [int[]] $Indices) {
+    foreach ($i in $Indices) {
+        [IO.File]::Move((Join-Path $root $installed[$i]), (Join-Path $root (Get-WorkFile $i $Id 'bak')))
+    }
+}
+
+function Publish-Stages([string] $Id, [int[]] $Indices) {
+    foreach ($i in $Indices) {
+        [IO.File]::Move((Join-Path $root (Get-WorkFile $i $Id 'tmp')), (Join-Path $root $installed[$i]))
     }
 }
 
@@ -151,6 +226,10 @@ try {
     Invoke-Setup -Root $root -Expected 0 -Case 'Install'
     Assert-Absent $inactive
     $payload = Get-Hashes $installed
+    [IO.Directory]::CreateDirectory($fixture) | Out-Null
+    for ($i = 0; $i -lt $installed.Count; $i++) {
+        [IO.File]::Copy((Join-Path $root $installed[$i]), (Join-Path $fixture "$i"))
+    }
     Assert-Unchanged $baseline
     Assert-NoTransactionFiles
     $userFile = "$dataDir\user-file.txt"
@@ -230,6 +309,156 @@ try {
     Assert-Absent ($installed + $inactive)
     Assert-Unchanged $baseline
     Assert-NoTransactionFiles
+    Invoke-RecoveryCase 'Interrupted before journal publication' {
+        $draft = Get-WorkFile 1 ([guid]::NewGuid().ToString('N')) 'tmp'
+        [IO.File]::WriteAllText((Join-Path $root $draft), 'unverified bytes in an unpublished draft')
+        $unverified = Get-Hashes @($draft)
+        Invoke-Setup -Root $root -Expected 0 -Case 'Unpublished draft does not block installation'
+        Assert-Unchanged $payload
+        Assert-Unchanged $unverified
+        [IO.File]::Delete((Join-Path $root $draft))
+    }
+
+    Invoke-RecoveryCase 'Interrupted first install' {
+        $id = [guid]::NewGuid().ToString('N')
+        Copy-Stages $id
+        Write-Transaction $id '-' (Get-FixtureHashLine)
+        Publish-Stages $id @(1, 2)
+        $changed = Join-Path $root $installed[2]
+        [IO.File]::AppendAllText($changed, 'changed since the interruption')
+        $checkpoint = Get-Hashes @($pending, $installed[1], $installed[2], (Get-WorkFile 0 $id 'tmp'))
+        Invoke-Setup -Root $root -Expected 5 -Case 'Recovery refuses changed published data'
+        Assert-Unchanged $checkpoint
+        [IO.File]::Copy((Join-Path $fixture '2'), $changed, $true)
+        # With no old installation, rolling back and choosing Remove leaves nothing installed.
+        Invoke-Setup -Root $root -Expected 0 -Case 'Roll back first install' -Remove
+        Assert-Absent $installed
+        Invoke-Setup -Root $root -Expected 0 -Case 'Install again after recovery'
+        Assert-Unchanged $payload
+    }
+
+    Invoke-RecoveryCase 'Interrupted update' {
+        Copy-Fixture -Version '0.0.1.0' -DifferentLicense
+        $oldPayload = Get-Hashes $installed
+        $before = Get-FixtureHashLine -Live
+        $id = [guid]::NewGuid().ToString('N')
+        Copy-Stages $id
+        Write-Transaction $id $before (Get-FixtureHashLine)
+        Move-ToBackup $id @(0, 1, 2, 3, 4)
+        Publish-Stages $id @(1, 2, 3, 0, 4) # Even a published receipt is not a commit.
+        $oldLicense = Join-Path $root (Get-WorkFile 2 $id 'bak')
+        $oldBytes = [IO.File]::ReadAllBytes($oldLicense)
+        [IO.File]::AppendAllText($oldLicense, 'changed backup')
+        $checkpoint = Get-Hashes ($installed + @($pending, (Get-WorkFile 2 $id 'bak')))
+        Invoke-Setup -Root $root -Expected 5 -Case 'Recovery refuses changed backup'
+        Assert-Unchanged $checkpoint
+        [IO.File]::WriteAllBytes($oldLicense, $oldBytes)
+
+        # Block the requested install after recovery, so the restored revision is observable.
+        $foreignPath = Join-Path $root $alternateBinary
+        [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($foreignPath)) | Out-Null
+        [IO.File]::WriteAllText($foreignPath, 'unmanaged other layout')
+        $foreign = Get-Hashes @($alternateBinary)
+        Invoke-Setup -Root $root -Expected 5 -Case 'Restore previous version, then refuse foreign alternate'
+        Assert-Unchanged $oldPayload
+        Assert-Unchanged $foreign
+        Assert-NoTransactionFiles
+        [IO.File]::Delete($foreignPath)
+        Invoke-Setup -Root $root -Expected 0 -Case 'Update recovered version'
+        Assert-Unchanged $payload
+    }
+
+    Invoke-RecoveryCase 'Interrupted removal' {
+        Copy-Fixture
+        $before = Get-FixtureHashLine -Live
+        $id = [guid]::NewGuid().ToString('N')
+        Write-Transaction $id $before '-'
+        Move-ToBackup $id @(0, 1) # Crash between renames, before removal commits.
+        $backup = Join-Path $root (Get-WorkFile 0 $id 'bak')
+        $lock = [IO.File]::Open($backup, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::None)
+        try {
+            Invoke-Setup -Root $root -Expected 4 -Case 'Recovery retries a locked backup without moving files' -Remove
+            Assert-Absent @($binary, $installed[1])
+            if (-not (Test-Path -LiteralPath (Join-Path $root $pending))) { throw 'Lost pending record on a locked backup.' }
+        } finally {
+            $lock.Dispose()
+        }
+        Invoke-Setup -Root $root -Expected 0 -Case 'Resume removal after releasing backup' -Remove
+        Assert-Absent $installed
+    }
+
+    Invoke-RecoveryCase 'Interrupted committed removal' {
+        Copy-Fixture
+        $before = Get-FixtureHashLine -Live
+        $id = [guid]::NewGuid().ToString('N')
+        Move-ToBackup $id @(0, 1, 2, 3, 4)
+        Write-Transaction $id $before '-' $committed
+        [IO.File]::Delete((Join-Path $root (Get-WorkFile 4 $id 'bak'))) # Some cleanup had already run.
+        foreach ($rel in $obsFiles) { [IO.File]::Delete((Join-Path $root $rel)); $baseline.Remove($rel) }
+        Invoke-Setup -Root $root -Expected 0 -Case 'Finish committed removal without OBS' -Remove
+        Assert-Absent ($installed + $obsFiles)
+    }
+
+    Invoke-RecoveryCase 'Interrupted committed update' {
+        Copy-Fixture -Version '9999.0.0.0'
+        $newer = Get-Hashes $installed
+        $id = [guid]::NewGuid().ToString('N')
+        Write-Transaction $id (Get-FixtureHashLine) (Get-FixtureHashLine -Live) $committed
+        [IO.File]::Copy((Join-Path $fixture '4'), (Join-Path $root (Get-WorkFile 4 $id 'bak')))
+        $receiptPath = Join-Path $root $installed[4]
+        $receiptBytes = [IO.File]::ReadAllBytes($receiptPath)
+        [IO.File]::AppendAllText($receiptPath, 'invalid receipt')
+        $checkpoint = Get-Hashes ($installed + @($committed, (Get-WorkFile 4 $id 'bak')))
+        Invoke-Setup -Root $root -Expected 5 -Case 'Do not clean committed backups while the live receipt is changed'
+        Assert-Unchanged $checkpoint
+        [IO.File]::WriteAllBytes($receiptPath, $receiptBytes)
+        Invoke-Setup -Root $root -Expected 5 -Case 'Finish cleanup without downgrading the committed install'
+        Assert-Unchanged $newer
+        Assert-NoTransactionFiles
+        Invoke-Setup -Root $root -Expected 5 -Case 'Reject ordinary downgrade'
+        Assert-Unchanged $newer
+        Invoke-Setup -Root $root -Expected 0 -Case 'Allow deliberate removal of a verified newer install' -Remove
+        Assert-Absent $installed
+    }
+
+    Invoke-RecoveryCase 'Unverifiable journal' {
+        Copy-Fixture
+        [IO.File]::WriteAllText((Join-Path $root $pending), "Fluidly-OBS transaction 1`ntruncated")
+        $unchanged = Get-Hashes ($installed + $pending)
+        Invoke-Setup -Root $root -Expected 5 -Case 'Refuse truncated journal' -Remove
+        Assert-Unchanged $unchanged
+        [IO.File]::Delete((Join-Path $root $pending))
+    }
+
+    Invoke-RecoveryCase 'Missing OBS modules' {
+        Copy-Fixture
+        [IO.File]::Delete((Join-Path $root $textModule))
+        $baseline.Remove($textModule)
+        Invoke-Setup -Root $root -Expected 3 -Case 'Install still requires OBS Text'
+        Assert-Unchanged $payload
+        Invoke-Setup -Root $root -Expected 0 -Case 'Verified uninstall with missing OBS Text' -Remove
+        Assert-Absent ($installed + $textModule)
+    }
+
+    Invoke-RecoveryCase 'Missing OBS executable and modules' {
+        Copy-Fixture
+        foreach ($rel in $obsFiles) { [IO.File]::Delete((Join-Path $root $rel)); $baseline.Remove($rel) }
+        [IO.File]::Delete((Join-Path $root $marker))
+        Invoke-Setup -Root $root -Expected 3 -Case 'Portable uninstall still requires its marker' -Remove
+        Assert-Unchanged $payload
+        [IO.File]::WriteAllText((Join-Path $root $marker), '')
+        Invoke-Setup -Root $root -Expected 3 -Case 'Install still requires OBS executable'
+        Assert-Unchanged $payload
+        $receiptPath = Join-Path $root $installed[-1]
+        [IO.File]::Delete($receiptPath)
+        $unmanaged = Get-Hashes ($installed | Select-Object -SkipLast 1)
+        Invoke-Setup -Root $root -Expected 5 -Case 'No receipt, no removal without OBS' -Remove
+        Assert-Unchanged $unmanaged
+        [IO.File]::Copy((Join-Path $fixture '4'), $receiptPath)
+        Invoke-Setup -Root $root -Expected 0 -Case 'Verified removal without OBS executable or modules' -Remove
+        Assert-Absent ($installed + $obsFiles)
+    }
+
     Write-Output "OBS $major portable installer acceptance checks passed."
 } finally {
     Remove-Item -LiteralPath $temp -Force -Recurse

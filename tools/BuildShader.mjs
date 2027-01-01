@@ -119,17 +119,16 @@ for (const {key, look} of selectors) {
   cpp.push(`    {field_${key}, presets_${key}${look ? `, ${look.join(', ')}` : ''}},`);
 }
 cpp.push('};', '');
-// OBS Browser serves absolute Windows paths through its own local-file origin.
-const assignment = "url = new URL(parts.map(encodeURIComponent).join('/'), location.href).href;";
-const branch = html.indexOf('const parts = input.replaceAll');
-const finish = html.indexOf(assignment, branch);
-if (branch < 0 || finish < 0) throw Error('Unrecognized Fluidly image loader');
-const page = html.slice(0, branch) + String.raw`const path = input.replaceAll('\\', '/');
-          if (location.origin !== 'http://absolute' || !/^[a-z]:\/.+\.(png|jpe?g|webp)$/i.test(path)) return;
-          const parts = path.slice(3).split('/');
-          if (parts.some(part => !part || /[<>:"|?*\u0000-\u001f]|[. ]$/.test(part))) return;
-          url = location.origin + '/' + path.slice(0, 3) + parts.map(encodeURIComponent).join('/');`
-  + html.slice(finish + assignment.length);
+// Keep Fluidly's rendering and use the adapter's OBS-specific image lifecycle.
+const imageState = html.indexOf('      let imageGeneration = 0;');
+const profileState = html.indexOf(`      ${sizes[0]}`, imageState);
+const imageLoader = html.indexOf('      function imageStatus(text) {', profileState);
+const settingValidation = html.indexOf('      function validated(p, raw) {', imageLoader);
+const imageOpacity = 'config.TRANSPARENT = !!imageURL && val > 0;';
+if (imageState < 0 || profileState < 0 || imageLoader < 0 || settingValidation < 0 ||
+    !html.includes(imageOpacity)) throw Error('Unrecognized Fluidly image loader');
+const page = (html.slice(0, imageState) + html.slice(profileState, imageLoader) + html.slice(settingValidation))
+  .replace(imageOpacity, 'config.TRANSPARENT = hasImage() && val > 0;');
 
 mkdirSync(local('../build/'), {recursive: true});
 writeFileSync(local('../build/Fluidly-OBS.html'), page.replace('<body>', () => `<body><script>${adapter}</script>`));

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.4.1 (unreleased)
+
+- Slow track requests no longer hold up the visualizer. Fluidly stops audio analysis when no visible source needs it.
+- Spotify and Spotifast keep a stable selection through silence.
+- Studio Mode previews no longer hide meters in the live scene.
+- A missing or invalid background clears the previous image.
+- Setup can recover interrupted changes and remove the plugin after you remove OBS. It refuses to replace a newer version.
+
 ## [0.4.0](https://github.com/VRC-Staples/Fluidly-OBS/releases/tag/v0.4.0)
 
 - Now Playing uses smaller text at the bottom left: 44 for the title and 25 for the artist. Saved font sizes still apply.

@@ -4,6 +4,8 @@ Show the current track, add a background that reacts to Spotify or Spotifast, or
 
 [Download for OBS 33][obs33] · [Download for OBS 32][obs32] · [Starter scene][starter] · [All downloads][release]
 
+Downloads: 0.4.0. The [0.4.1 changes](CHANGELOG.md) are not yet released.
+
 ![Original in OBS with a white track title and lavender artist name at the bottom left](docs/images/original.gif)
 
 [Install](#install) · [Set up a scene](#set-up-a-scene) · [Recreate this look](#recreate-this-look) · [Troubleshooting](#troubleshooting)
@@ -131,7 +133,9 @@ In **Fluidly Now Playing**, turn on **Show audio meters**. Choose a color for ea
 
 ![Show audio meters enabled above the Bass, Mid, Treble and Labels color controls](docs/images/meters.png)
 
-Meters are off by default. They work without the visualizer. If both sources show meters, Now Playing takes priority.
+Meters are off by default. They work without the visualizer. To show one panel, enable meters on just one source.
+
+In 0.4.1, each source draws its own meters. With matching transforms, the top layer covers the lower panel. A Studio Mode preview cannot hide the program meters.
 
 ![Bass, Mid and Treble bars during local playback](docs/images/levels.png)
 
@@ -144,6 +148,7 @@ Meters are off by default. They work without the visualizer. If both sources sho
 | Hidden text | Drag **Fluidly Now Playing** above **Fluidly Visualizer** in Sources. |
 | No motion | [Show the meters](#show-the-audio-meters). If they move, enable **Audio reactive** and raise **Visualizer gain (%)**. Gain changes motion, not volume. |
 | Empty meters | Confirm local playback. Protected audio can prevent analysis. |
+| Missing background | Choose a local PNG, JPEG or WebP file. If the file moved, clear the old path and select it again. |
 | Black or slow preview | Enable browser hardware acceleration in OBS. Try a lower **Fluid quality** under **Performance**. The fluid can fade during silence. |
 
 ## Update or remove
@@ -155,11 +160,15 @@ Close OBS first. Keep your scenes and profiles. Before you switch install method
 
 | Method | Update | Remove |
 | --- | --- | --- |
-| Standard ZIP or OBS 33 portable | Replace the installed `fluidly-obs` folder with the new one. | Delete only the `fluidly-obs` folder. |
-| OBS 32 portable ZIP | Merge the new files into the portable folder. | Delete only `obs-plugins\64bit\fluidly-obs.dll` and `data\obs-plugins\fluidly-obs`. |
+| Standard ZIP or OBS 33 portable | Copy the new `fluidly-obs` folder over the old one. | Remove the files listed in your ZIP from `fluidly-obs`. |
+| OBS 32 portable ZIP | Merge the new files into the portable folder. | Remove only the files listed in the portable ZIP. |
 | Windows installer | Run the new installer and select **Update**. | Run setup again and select **Remove**. |
 
 If you used `--obs-root` or `--portable`, use the same option and path again. After switching OBS versions, run setup again and select **Install**.
+
+With Setup 0.4.1 or later, repeat the same action after an interruption. If you already removed standard OBS, run `.\Fluidly-OBS-0.4.1-windows-x64.exe --uninstall` from PowerShell. For portable OBS, add `--portable "D:\Portable OBS"` and keep `portable_mode.txt`.
+
+Use Setup from the same or a newer release. Setup cannot replace a ZIP install or files you changed.
 
 </details>
 
@@ -175,9 +184,11 @@ Compare the hash with the entry for that file in [SHA256SUMS.txt][checksums]. If
 
 ## Privacy and audio
 
-Fluidly reads track details and analyzes audio locally. Visible titles appear in recordings and streams. Before sharing, review **Desktop Audio** and other audio sources in OBS.
+Fluidly uses Windows media sessions and local app audio. It does not send audio to the OBS mixer. In 0.4.1, hide **Now Playing** to stop title requests. Turn off **Audio reactive** and all meters to stop audio analysis. Check every visible source, including Studio Mode previews.
 
-Fluidly grants no music or broadcast rights. See [Spotify terms](https://www.spotify.com/legal/end-user-agreement/) and [developer policy](https://developer.spotify.com/policy). This project is independent of Spotify and OBS.
+Titles and backgrounds can appear on stream. Scene exports can include local file paths. Review **Desktop Audio** and other audio sources before sharing.
+
+Fluidly grants no rights to record, synchronize or broadcast music. See the [Spotify user guidelines](https://www.spotify.com/legal/user-guidelines/) and [developer policy](https://developer.spotify.com/policy). This project is independent of Spotify and OBS.
 
 <details>
 <summary>Build and test from source</summary>
@@ -197,9 +208,19 @@ Close OBS before local tests. Use a standard account. The portable copies under 
 | `-Test` | Test portable setup and ZIPs with OBS 32.2.2 and 33.1.0. |
 | `-Live` | Also test track details and spectrum changes during local playback. |
 | `-ModuleOnly` | Test packages without running setup. |
-| `-Release` | Include source from the current Git commit. Use a clean checkout. |
+| `-Release` | Require a clean checkout, test packages and include the committed source. |
 
-For a release, update `VERSION`, the download links and the changelog. Test scene import, playback, pause, font changes and restart on both versions. A matching `v<version>` tag builds the release files in GitHub Actions without publishing them.
+For a candidate, update `VERSION` and the changelog. Push to `main` or a matching `v<version>` tag. GitHub Actions tests both OBS versions without publishing a release. Pull requests run the same checks.
+
+With OBS closed, sign in to GitHub CLI and use the successful push run ID:
+
+```powershell
+.\tools\Promote.ps1 -RunId <run-id>
+```
+
+This tests the CI downloads on Windows 11 and stages them in `dist\<version>-ci-<run-id>`. Add `-Live` during local playback. For the standard installation test, run `.\tests\Standard.ps1 -Setup <installer-path>` in PowerShell 7.4 with Windows Sandbox enabled.
+
+Test scene import, Studio Mode, playback, pause, font changes and restart on both OBS versions. For an approved release, upload the staged files without rebuilding. Update the download links after publication.
 
 </details>
 

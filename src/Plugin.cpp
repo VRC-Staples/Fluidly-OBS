@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include <algorithm>
-#include <atomic>
 #include <cmath>
-#include <cstring>
 #include <mutex>
 #include <stdexcept>
 #include <obs-module.h>
@@ -25,7 +23,7 @@ Child makeChild(const char *type, obs_data_t *config)
 {
     auto id = obs_get_latest_input_type_id(type);
     Child result(id ? obs_source_create_private(id, nullptr, config) : nullptr, obs_source_release);
-    if (!result || !(obs_source_get_output_flags(result.get()) & OBS_SOURCE_VIDEO))
+    if (!result || !obs_obj_get_data(result.get()) || !(obs_source_get_output_flags(result.get()) & OBS_SOURCE_VIDEO))
         throw std::runtime_error(type);
     return result;
 }
@@ -35,15 +33,12 @@ constexpr uint32_t barDefaults[] = {0xffdef369, 0xffffbb87, 0xffffa3e9};
 constexpr const char *barKeys[] = {"bass_color", "mid_color", "treble_color"};
 constexpr const char *barNames[] = {"Bass", "Mid", "Treble"};
 constexpr auto overlayId = "fluidly_now_playing";
-std::atomic<uint64_t> meterRevision{1};
 
 struct Meter {
     Child labels{nullptr, obs_source_release};
     uint32_t colors[3]{};
     float widths[3]{};
     float gain = 1, idle = 0;
-    uint64_t revision = 0;
-    bool covered = false;
 
     void style(obs_data_t *s, bool visual)
     {
@@ -89,7 +84,8 @@ struct Meter {
 
     void draw() const
     {
-        if (covered) return;
+        // Each scene composites its own layers. The opaque upper panel covers
+        // the lower one without muting a shared source in another view.
         rect(1460, 54, 383, 138, 0xff201007);
         for (size_t i = 0; i < 3; ++i)
             rect(1579, 81 + i * 36.f, int(widths[i] + .5f), 12, colors[i] | 0xff000000);
@@ -107,7 +103,8 @@ struct Meter {
 struct Source {
     obs_source_t *owner;
     const bool visual;
-    bool visible = false;
+    bool visible = false, reactive = false;
+    fluidly::Subscriptions subscriptions;
     std::unique_ptr<Meter> meter;
     std::mutex childMutex;
     std::shared_ptr<fluidly::Media> media = fluidly::Media::acquire();
@@ -121,38 +118,29 @@ struct Source {
     virtual void enumerate(obs_source_enum_proc_t visit, void *param) = 0;
     void show(bool value)
     {
-        if (visible == value) return;
         visible = value;
-        media->subscribe(visual ? fluidly::Feed::Visualizer : fluidly::Feed::Metadata, value);
-        if (meter) {
-            media->subscribe(fluidly::Feed::Meters, value);
-            ++meterRevision;
-        }
+        subscriptions.set(*media, visible, visual, reactive, bool(meter));
     }
     void configure(obs_data_t *s)
     {
         update(s);
         const bool enabled = obs_data_get_bool(s, "showMeter");
-        if (enabled == bool(meter)) {
-            if (meter) meter->style(s, visual);
-            return;
-        }
-        std::unique_ptr<Meter> next;
-        if (enabled) {
-            next = std::make_unique<Meter>();
-            next->style(s, visual);
-            obs_source_add_active_child(owner, next->labels.get());
-        } else {
-            obs_source_remove_active_child(owner, meter->labels.get());
-        }
-        {
+        if (enabled != bool(meter)) {
+            std::unique_ptr<Meter> next;
+            if (enabled) {
+                next = std::make_unique<Meter>();
+                next->style(s, visual);
+                obs_source_add_active_child(owner, next->labels.get());
+            } else {
+                obs_source_remove_active_child(owner, meter->labels.get());
+            }
             std::lock_guard lock(childMutex);
             meter.swap(next);
+        } else if (meter) {
+            meter->style(s, visual);
         }
-        if (visible) {
-            media->subscribe(fluidly::Feed::Meters, enabled);
-            ++meterRevision;
-        }
+        reactive = visual && obs_data_get_bool(s, "audioReact");
+        subscriptions.set(*media, visible, visual, reactive, enabled);
     }
 
     // OBS can enumerate children off the video thread during a scene change.
@@ -167,44 +155,13 @@ struct Source {
         if (labels) visit(owner, labels.get(), param);
     }
 
-    // Only suppress the older Visualizer meter in a scene with an enabled overlay.
-    // A different scene open in Studio Mode must not claim this panel.
-    bool overlayInScene() const
-    {
-        struct Match {
-            obs_source_t *owner;
-            bool found = false, overlay = false;
-        } match{owner};
-        obs_enum_scenes([](void *data, obs_source_t *scene) {
-            if (!obs_source_showing(scene)) return true;
-            auto &m = *static_cast<Match *>(data);
-            m.found = m.overlay = false;
-            obs_source_enum_active_tree(scene, [](obs_source_t *, obs_source_t *child, void *data) {
-                auto &m = *static_cast<Match *>(data);
-                if (child == m.owner) m.found = true;
-                if (std::strcmp(obs_source_get_id(child), overlayId) == 0) {
-                    auto *overlay = static_cast<Source *>(obs_obj_get_data(child));
-                    if (overlay && overlay->meter) m.overlay = true;
-                }
-            }, data);
-            return !(m.found && m.overlay);
-        }, &match);
-        return match.found && match.overlay;
-    }
     void poll(float seconds)
     {
         if (!visible) return;
         auto previous = cursor.error;
         const auto frame = cursor.frame;
-        bool changed = media->read(cursor, visual);
-        if (meter) {
-            const auto revision = meterRevision.load();
-            if (visual && meter->revision != revision) {
-                meter->revision = revision;
-                meter->covered = overlayInScene();
-            }
-            meter->tick(seconds, cursor, frame != cursor.frame);
-        }
+        bool changed = (!visual || reactive || meter) && media->read(cursor, visual);
+        if (meter) meter->tick(seconds, cursor, frame != cursor.frame);
         if (cursor.error && previous != cursor.error)
             blog(LOG_WARNING, "[Fluidly] Windows media session or process input unavailable: 0x%08x", unsigned(cursor.error));
         tick(seconds, changed);
@@ -260,7 +217,7 @@ struct Visualizer final : Source {
             send("fluidlySettings", options);
             resend = 1;
         }
-        if (changed && !cursor.bands.empty()) send("fluidlySpectrum", cursor.bands);
+        if (reactive && changed && !cursor.bands.empty()) send("fluidlySpectrum", cursor.bands);
     }
     void render() override { obs_source_video_render(browser.get()); }
     void enumerate(obs_source_enum_proc_t visit, void *param) override { visit(owner, browser.get(), param); }

@@ -1,6 +1,6 @@
 # Distribution notices
 
-Fluidly for OBS is an independent project. The native OBS plugin and installer are distributed under the GNU General Public License, version 2 or (at your option) any later version; see LICENSE. The release source includes the build scripts, unmodified upstream shader, host adapter and Windows installer. Distribute the corresponding source alongside binaries. No OBS Studio, Spotify, Spotifast, font, recording or account data is bundled.
+Fluidly for OBS is an independent project. The native OBS plugin and installer are distributed under the GNU General Public License, version 2 or (at your option) any later version. See LICENSE. The release source includes the build scripts, unmodified upstream shader, host adapter and Windows installer. Distribute the corresponding source alongside binaries. The runtime packages contain no OBS Studio, Spotify, Spotifast, font files, recordings or account data.
 
 - [OBS Studio](https://github.com/obsproject/obs-studio/tree/32.0.0) provides libobs, Browser Source and Text (GDI+) on the user's machine. OBS is a trademark of Wizards of OBS LLC. This project is not endorsed by OBS or Spotify.
 - [Fluidly 0.8.0](https://github.com/VRC-Staples/Fluidly) derives from [Fluids v6](https://github.com/rocksdanister/WebGL-Fluid-Simulation/tree/v6) and [WebGL Fluid Simulation](https://github.com/PavelDoGreat/WebGL-Fluid-Simulation). The bundled HTML retains the original MIT notice, reproduced below. The build adds a local event adapter and supports local image paths in OBS.
