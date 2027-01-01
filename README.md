@@ -296,6 +296,12 @@ Test scene import, Studio Mode, playback, pause, font changes and restart on bot
 
 </details>
 
+## Credits
+
+Fluidly for OBS uses the visualizer from [Fluidly](https://github.com/VRC-Staples/Fluidly). Fluidly is a fork of [Fluids v6 by rocksdanister](https://github.com/rocksdanister/WebGL-Fluid-Simulation/releases/tag/v6), based on [Pavel Dobryakov’s WebGL Fluid Simulation](https://github.com/PavelDoGreat/WebGL-Fluid-Simulation).
+
+[Blue noise texture](https://momentsingraphics.de/BlueNoise.html) by Christoph Peters ([CC0](https://creativecommons.org/publicdomain/zero/1.0/)).
+
 [Changelog](CHANGELOG.md) · [GPL-2.0-or-later](LICENSE) · [Third-party notices](NOTICE.md)
 
 [obs33]: https://github.com/VRC-Staples/Fluidly-OBS/releases/download/v0.6.0/Fluidly-OBS-0.6.0-OBS33.zip
