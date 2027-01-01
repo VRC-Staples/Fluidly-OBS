@@ -82,7 +82,7 @@ public:
         check_hresult(client->Start());
     }
     bool alive() const { return WaitForSingleObject(process.get(), 0) == WAIT_TIMEOUT; }
-    bool read(std::string& json) {
+    bool read(std::string *json, std::array<float, 3> *levels) {
         UINT32 frames = 0;
         bool received = false;
         for (;;) {
@@ -95,7 +95,7 @@ public:
             check_hresult(stream->ReleaseBuffer(frames));
             received = true;
         }
-        if (received) spectrum.analyze(json);
+        if (received) spectrum.analyze(json, levels);
         return received;
     }
 };
@@ -103,7 +103,7 @@ public:
 struct Reader final : Media {
     std::mutex mutex;
     Snapshot latest;
-    std::atomic<int> visuals{0}, overlays{0};
+    std::atomic<int> visuals{0}, overlays{0}, meters{0};
     std::jthread thread;
 
     Reader() : thread([this](std::stop_token stop) {
@@ -114,24 +114,33 @@ struct Reader final : Media {
         }
     }) {}
 
-    void subscribe(bool visualizer, bool visible) override {
-        (visualizer ? visuals : overlays) += visible ? 1 : -1;
+    void subscribe(Feed feed, bool visible) override {
+        auto &count = feed == Feed::Visualizer ? visuals : feed == Feed::Meters ? meters : overlays;
+        count += visible ? 1 : -1;
     }
 
     bool read(Snapshot& cursor, bool visualizer) override {
         std::lock_guard guard(mutex);
         cursor.error = latest.error;
-        if (visualizer) {
-            if (cursor.frame == latest.frame) return false;
+        const bool newFrame = cursor.frame != latest.frame;
+        if (newFrame) {
             cursor.frame = latest.frame;
-            cursor.bands = latest.bands;
-        } else {
-            if (cursor.track == latest.track) return false;
-            cursor.track = latest.track;
-            cursor.title = latest.title;
-            cursor.artist = latest.artist;
+            cursor.levels = latest.levels;
+            if (visualizer) cursor.bands = latest.bands;
         }
+        if (visualizer) return newFrame;
+        if (cursor.track == latest.track) return false;
+        cursor.track = latest.track;
+        cursor.title = latest.title;
+        cursor.artist = latest.artist;
         return true;
+    }
+
+    // Called with mutex held. Invalidate each reader's last frame on pause or disconnect.
+    void clearFrame() {
+        latest.bands.clear();
+        latest.levels = {};
+        ++latest.frame;
     }
 
     void update(std::string t, std::string a) {
@@ -140,7 +149,7 @@ struct Reader final : Media {
             latest.title = std::move(t);
             latest.artist = std::move(a);
             ++latest.track;
-            latest.bands.clear();
+            clearFrame();
         }
     }
     void run(std::stop_token stop) {
@@ -150,15 +159,18 @@ struct Reader final : Media {
         std::unique_ptr<Loopback> loop;
         ULONGLONG next = 0;
         std::string frame;
+        std::array<float, 3> levels{};
         while (!stop.stop_requested()) {
             bool readingMetadata = false;
             try {
                 auto now = GetTickCount64();
-                const bool analyze = visuals.load() > 0;
+                const bool visual = visuals.load() > 0;
+                const bool meter = meters.load() > 0;
+                const bool analyze = visual || meter;
                 if (!analyze && loop) {
                     loop.reset();
                     std::lock_guard guard(mutex);
-                    latest.bands.clear();
+                    clearFrame();
                 }
                 if (!analyze && !overlays.load()) {
                     if (manager) {
@@ -195,9 +207,11 @@ struct Reader final : Media {
                     std::lock_guard guard(mutex);
                     latest.error = analyze && player && !pid ? HRESULT_FROM_WIN32(ERROR_NOT_FOUND) : S_OK;
                 }
-                if (loop && loop->read(frame)) {
+                if (loop && loop->read(visual ? &frame : nullptr, meter ? &levels : nullptr)) {
                     std::lock_guard guard(mutex);
-                    latest.bands.swap(frame);
+                    if (visual) latest.bands.swap(frame);
+                    else latest.bands.clear();
+                    latest.levels = meter ? levels : std::array<float, 3>{};
                     ++latest.frame;
                 }
             } catch (const hresult_error& error) {
@@ -206,7 +220,7 @@ struct Reader final : Media {
                 manager = nullptr;
                 std::lock_guard guard(mutex);
                 latest.error = error.code();
-                latest.bands.clear();
+                clearFrame();
                 next = GetTickCount64() + 1500;
             }
             Sleep(loop ? 28 : 125);

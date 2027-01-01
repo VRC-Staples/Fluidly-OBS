@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.3.0](https://github.com/VRC-Staples/Fluidly-OBS/releases/tag/v0.3.0)
+
+- Choose separate title and artist colors in Fluidly Now Playing.
+- Turn on **Show audio meters** to customize the three bars and their labels, even without a visualizer.
+- Meters stay off by default. When both sources request meters, Now Playing takes priority.
+
 ## [0.2.0](https://github.com/VRC-Staples/Fluidly-OBS/releases/tag/v0.2.0)
 
 - Install from a ZIP for OBS 32 or 33. OBS 32 portable has a separate ZIP.

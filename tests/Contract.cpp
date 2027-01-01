@@ -6,6 +6,7 @@
 #include <string_view>
 #include <thread>
 #include "Media.h"
+#include "Spectrum.h"
 
 #define CHECK(expr) do { if (!(expr)) { std::fprintf(stderr, "Failed: %s (line %d)\n", #expr, __LINE__); return 1; } } while (false)
 
@@ -22,6 +23,7 @@ int main(int argc, char **argv)
     auto *visual = obs_get_source_properties("fluidly_visualizer");
     auto *s = obs_get_source_defaults("fluidly_visualizer");
     CHECK(visual && s);
+    CHECK(!obs_data_get_bool(s, "showMeter"));
     auto select = [&](const char *key, int index) {
         auto *item = obs_properties_get(visual, key);
         if (!item || obs_property_list_item_count(item) <= size_t(index)) return false;
@@ -47,14 +49,55 @@ int main(int argc, char **argv)
     CHECK(obs_property_get_type(obs_properties_get(overlay,"artist_font")) == OBS_PROPERTY_FONT);
     CHECK(obs_property_int_min(obs_properties_get(overlay,"overlay_scale")) == 25);
     CHECK(obs_property_int_max(obs_properties_get(overlay,"overlay_scale")) == 200);
+    auto *style = obs_get_source_defaults("fluidly_now_playing");
+    auto *toggle = obs_properties_get(overlay, "showMeter");
+    auto *colors = obs_properties_get(overlay, "meter_colors");
+    CHECK(style && toggle && colors && !obs_data_get_bool(style, "showMeter"));
+    CHECK(!obs_property_visible(colors));
+    CHECK((obs_data_get_int(style, "title_color") & 0xffffff) == 0xffffff);
+    CHECK((obs_data_get_int(style, "artist_color") & 0xffffff) == 0xf4f5be);
+    for (auto key : {"title_color", "artist_color", "label_color", "bass_color", "mid_color", "treble_color"})
+        CHECK(obs_property_get_type(obs_properties_get(overlay, key)) == OBS_PROPERTY_COLOR);
+    obs_data_set_int(style, "mid_color", 0xff123abc);
+    for (bool show : {true, false, true}) {
+        obs_data_set_bool(style, "showMeter", show);
+        obs_properties_apply_settings(overlay, style);
+        CHECK(obs_property_visible(colors) == show);
+        CHECK(obs_data_get_int(style, "mid_color") == 0xff123abc);
+    }
+    obs_data_release(style);
     obs_properties_destroy(overlay);
     obs_shutdown();
-    std::puts("PASS: libobs module, preset/layer isolation, manual edits, reset and typography");
+    // Single-channel test signals catch swapped ranges and missed stereo channels.
+    Spectrum analyzer;
+    std::array<float, 3> levels{};
+    short pcm[4096]{};
+    constexpr int frequencies[] = {94, 984, 6000};
+    for (int band = 0; band < 3; ++band) {
+        std::fill_n(pcm, 4096, short(0));
+        for (int i = 0; i < 2048; ++i)
+            pcm[2*i + band % 2] = short(12000 * std::sin(2 * std::numbers::pi * i * frequencies[band] / Spectrum::rate));
+        analyzer.push(pcm, 2048);
+        analyzer.analyze(nullptr, &levels);
+        CHECK(levels[band] > .2f && levels[(band + 1) % 3] < .01f && levels[(band + 2) % 3] < .01f);
+    }
+    analyzer.push(nullptr, 2048);
+    analyzer.analyze(nullptr, &levels);
+    CHECK((levels == std::array<float, 3>{}));
+    std::puts("PASS: libobs, presets, typography, meter visibility, stereo ranges and silence");
     if (argc == 4 && std::string_view(argv[3]) == "--live") {
         auto media = fluidly::Media::acquire();
         fluidly::Snapshot track, spectrum, second;
-        media->subscribe(false, true);
-        media->subscribe(true, true);
+        media->subscribe(fluidly::Feed::Metadata, true);
+        media->subscribe(fluidly::Feed::Meters, true);
+        bool metered = false;
+        for (int i = 0; i < 100 && !metered; ++i) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(30));
+            media->read(track, false);
+            metered = !track.title.empty() && *std::max_element(track.levels.begin(), track.levels.end()) > 0;
+        }
+        CHECK(metered && track.bands.empty());
+        media->subscribe(fluidly::Feed::Visualizer, true);
         int changes = 0;
         std::string last;
         for (int i = 0; i < 100; ++i) {
@@ -67,8 +110,9 @@ int main(int argc, char **argv)
         }
         CHECK(!track.title.empty() && !track.artist.empty() && !track.error);
         CHECK(changes > 2 && media->read(second, true) && !second.bands.empty());
-        media->subscribe(false, false);
-        media->subscribe(true, false);
+        media->subscribe(fluidly::Feed::Metadata, false);
+        media->subscribe(fluidly::Feed::Meters, false);
+        media->subscribe(fluidly::Feed::Visualizer, false);
         std::printf("PASS: active track, artist and %d changing spectrum frames; independent cursors\n", changes);
     }
 }

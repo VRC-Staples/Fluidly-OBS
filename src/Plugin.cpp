@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include <algorithm>
+#include <atomic>
 #include <cmath>
+#include <cstring>
 #include <stdexcept>
 #include <obs-module.h>
+#include <graphics/vec4.h>
 #include <util/platform.h>
 #include "Controls.h"
 #include "Media.h"
@@ -26,10 +29,84 @@ Child makeChild(const char *type, obs_data_t *config)
     return result;
 }
 
+// OBS colors store red in the low byte. Keep the original canvas colors.
+constexpr uint32_t barDefaults[] = {0xffdef369, 0xffffbb87, 0xffffa3e9};
+constexpr const char *barKeys[] = {"bass_color", "mid_color", "treble_color"};
+constexpr const char *barNames[] = {"Bass", "Mid", "Treble"};
+constexpr auto overlayId = "fluidly_now_playing";
+std::atomic<uint64_t> meterRevision{1};
+
+struct Meter {
+    Child labels{nullptr, obs_source_release};
+    uint32_t colors[3]{};
+    float widths[3]{};
+    float gain = 1, idle = 0;
+    uint64_t revision = 0;
+    bool covered = false;
+
+    void style(obs_data_t *s, bool visual)
+    {
+        gain = visual ? float(obs_data_get_int(s, "inputGain")) / 100 : 1;
+        for (size_t i = 0; i < 3; ++i)
+            colors[i] = visual ? barDefaults[i] : uint32_t(obs_data_get_int(s, barKeys[i]));
+        auto style = settings();
+        obs_data_set_int(style.get(), "color", visual ? 0xffffff : obs_data_get_int(s, "label_color") & 0xffffff);
+        if (!labels) {
+            auto font = settings();
+            obs_data_set_string(font.get(), "face", "Segoe UI Semibold");
+            obs_data_set_int(font.get(), "size", 24);
+            obs_data_set_obj(style.get(), "font", font.get());
+            obs_data_set_string(style.get(), "text", "Bass\nMid\nTreble");
+            labels = makeChild("text_gdiplus", style.get());
+        } else {
+            obs_source_update(labels.get(), style.get());
+        }
+    }
+
+    void tick(float dt, const fluidly::Snapshot &frame, bool fresh)
+    {
+        idle = fresh ? 0 : idle + dt;
+        const float blend = std::min(1.f, dt / .065f);
+        for (size_t i = 0; i < 3; ++i) {
+            float target = std::min(1.f, frame.levels[i] * gain) * 240;
+            widths[i] = idle >= .25f ? 0 : widths[i] + (target - widths[i]) * blend;
+        }
+    }
+
+    static void rect(float x, float y, int w, int h, uint32_t color)
+    {
+        if (!w) return;
+        gs_effect_t *effect = obs_get_base_effect(OBS_EFFECT_SOLID);
+        vec4 rgba;
+        vec4_from_rgba(&rgba, color);
+        gs_effect_set_vec4(gs_effect_get_param_by_name(effect, "color"), &rgba);
+        gs_matrix_push();
+        gs_matrix_translate3f(x, y, 0);
+        while (gs_effect_loop(effect, "Solid")) gs_draw_sprite(nullptr, 0, w, h);
+        gs_matrix_pop();
+    }
+
+    void draw() const
+    {
+        if (covered) return;
+        rect(1460, 54, 383, 138, 0xff201007);
+        for (size_t i = 0; i < 3; ++i)
+            rect(1579, 81 + i * 36.f, int(widths[i] + .5f), 12, colors[i] | 0xff000000);
+        if (auto h = obs_source_get_height(labels.get())) {
+            gs_matrix_push();
+            gs_matrix_translate3f(1484, 69, 0);
+            gs_matrix_scale3f(1, 108.f / h, 1);
+            obs_source_video_render(labels.get());
+            gs_matrix_pop();
+        }
+    }
+};
+
 struct Source {
     obs_source_t *owner;
     const bool visual;
     bool visible = false;
+    std::unique_ptr<Meter> meter;
     std::shared_ptr<fluidly::Media> media = fluidly::Media::acquire();
     fluidly::Snapshot cursor;
 
@@ -43,13 +120,74 @@ struct Source {
     {
         if (visible == value) return;
         visible = value;
-        media->subscribe(visual, value);
+        media->subscribe(visual ? fluidly::Feed::Visualizer : fluidly::Feed::Metadata, value);
+        if (meter) {
+            media->subscribe(fluidly::Feed::Meters, value);
+            ++meterRevision;
+        }
+    }
+    void configure(obs_data_t *s)
+    {
+        update(s);
+        const bool enabled = obs_data_get_bool(s, "showMeter");
+        const bool toggled = enabled != bool(meter);
+        if (enabled) {
+            if (!meter) {
+                auto next = std::make_unique<Meter>();
+                next->style(s, visual);
+                obs_source_add_active_child(owner, next->labels.get());
+                meter = std::move(next);
+            } else {
+                meter->style(s, visual);
+            }
+        } else if (meter) {
+            obs_source_remove_active_child(owner, meter->labels.get());
+            meter.reset();
+        }
+        if (toggled && visible) {
+            media->subscribe(fluidly::Feed::Meters, enabled);
+            ++meterRevision;
+        }
+    }
+
+    // Only suppress the older Visualizer meter in a scene with an enabled overlay.
+    // A different scene open in Studio Mode must not claim this panel.
+    bool overlayInScene() const
+    {
+        struct Match {
+            obs_source_t *owner;
+            bool found = false, overlay = false;
+        } match{owner};
+        obs_enum_scenes([](void *data, obs_source_t *scene) {
+            if (!obs_source_showing(scene)) return true;
+            auto &m = *static_cast<Match *>(data);
+            m.found = m.overlay = false;
+            obs_source_enum_active_tree(scene, [](obs_source_t *, obs_source_t *child, void *data) {
+                auto &m = *static_cast<Match *>(data);
+                if (child == m.owner) m.found = true;
+                if (std::strcmp(obs_source_get_id(child), overlayId) == 0) {
+                    auto *overlay = static_cast<Source *>(obs_obj_get_data(child));
+                    if (overlay && overlay->meter) m.overlay = true;
+                }
+            }, data);
+            return !(m.found && m.overlay);
+        }, &match);
+        return match.found && match.overlay;
     }
     void poll(float seconds)
     {
         if (!visible) return;
         auto previous = cursor.error;
+        const auto frame = cursor.frame;
         bool changed = media->read(cursor, visual);
+        if (meter) {
+            const auto revision = meterRevision.load();
+            if (visual && meter->revision != revision) {
+                meter->revision = revision;
+                meter->covered = overlayInScene();
+            }
+            meter->tick(seconds, cursor, frame != cursor.frame);
+        }
         if (cursor.error && previous != cursor.error)
             blog(LOG_WARNING, "[Fluidly] Windows media session or process input unavailable: 0x%08x", unsigned(cursor.error));
         tick(seconds, changed);
@@ -122,17 +260,13 @@ void fontDefault(obs_data_t *s, const char *key, const char *face, int size, int
 
 struct Line {
     Child text;
-    explicit Line(int color) : text(makeChild("text_gdiplus", nullptr))
-    {
-        auto style = settings();
-        obs_data_set_int(style.get(), "color", color);
-        obs_source_update(text.get(), style.get());
-    }
-    void font(obs_data_t *s, const char *key)
+    Line() : text(makeChild("text_gdiplus", nullptr)) {}
+    void font(obs_data_t *s, const char *key, const char *color)
     {
         Data font(obs_data_get_obj(s, key), obs_data_release);
         auto style = settings();
         obs_data_set_obj(style.get(), "font", font.get());
+        obs_data_set_int(style.get(), "color", obs_data_get_int(s, color) & 0xffffff);
         obs_source_update(text.get(), style.get());
     }
     void set(std::string value)
@@ -157,14 +291,14 @@ struct Line {
 };
 
 struct Overlay final : Source {
-    Line title{0xffffff}, artist{0xf4f5be};
+    Line title, artist;
     float scale = 1;
     bool preview = false;
     explicit Overlay(obs_source_t *parent) : Source(parent, false) {}
     void update(obs_data_t *s) override
     {
-        title.font(s, "title_font");
-        artist.font(s, "artist_font");
+        title.font(s, "title_font", "title_color");
+        artist.font(s, "artist_font", "artist_color");
         scale = float(obs_data_get_int(s, "overlay_scale")) / 100;
         preview = obs_data_get_bool(s, "preview");
         populate();
@@ -194,7 +328,7 @@ template<class T> void *create(obs_data_t *s, obs_source_t *parent)
 {
     try {
         auto source = std::make_unique<T>(parent);
-        source->update(s);
+        source->configure(s);
         return static_cast<Source *>(source.release());
     } catch (const std::exception &e) {
         blog(LOG_ERROR, "[Fluidly] Cannot initialize source: %s", e.what());
@@ -213,11 +347,23 @@ obs_source_info input(const char *id)
     info.destroy = [](void *p) { delete static_cast<Source *>(p); };
     info.show = [](void *p) { static_cast<Source *>(p)->show(true); };
     info.hide = [](void *p) { static_cast<Source *>(p)->show(false); };
-    info.update = [](void *p, obs_data_t *s) { static_cast<Source *>(p)->update(s); };
+    info.update = [](void *p, obs_data_t *s) {
+        try {
+            static_cast<Source *>(p)->configure(s);
+        } catch (const std::exception &e) {
+            blog(LOG_ERROR, "[Fluidly] Cannot update source: %s", e.what());
+        }
+    };
     info.video_tick = [](void *p, float dt) { static_cast<Source *>(p)->poll(dt); };
-    info.video_render = [](void *p, gs_effect_t *) { static_cast<Source *>(p)->render(); };
+    info.video_render = [](void *p, gs_effect_t *) {
+        auto &source = *static_cast<Source *>(p);
+        source.render();
+        if (source.meter) source.meter->draw();
+    };
     info.enum_active_sources = [](void *p, obs_source_enum_proc_t visit, void *param) {
-        static_cast<Source *>(p)->enumerate(visit, param);
+        auto &source = *static_cast<Source *>(p);
+        source.enumerate(visit, param);
+        if (source.meter) visit(source.owner, source.meter->labels.get(), param);
     };
     return info;
 }
@@ -236,7 +382,7 @@ bool obs_module_load()
     };
     obs_register_source(&visual);
 
-    auto overlay = input("fluidly_now_playing");
+    auto overlay = input(overlayId);
     overlay.icon_type = OBS_ICON_TYPE_TEXT;
     overlay.get_name = [](void *) { return "Fluidly Now Playing"; };
     overlay.create = create<Overlay>;
@@ -244,13 +390,35 @@ bool obs_module_load()
         fontDefault(s, "title_font", "Segoe UI", 88, OBS_FONT_BOLD);
         fontDefault(s, "artist_font", "Segoe UI Semibold", 50, 0);
         obs_data_set_default_int(s, "overlay_scale", 100);
+        obs_data_set_default_int(s, "title_color", 0xffffffff);
+        obs_data_set_default_int(s, "artist_color", 0xfff4f5be);
+        obs_data_set_default_bool(s, "showMeter", false);
+        obs_data_set_default_int(s, "label_color", 0xffffffff);
+        for (size_t i = 0; i < 3; ++i) obs_data_set_default_int(s, barKeys[i], barDefaults[i]);
     };
     overlay.get_properties = [](void *) {
         auto props = obs_properties_create();
-        obs_properties_add_font(props, "title_font", "Title font and size");
-        obs_properties_add_font(props, "artist_font", "Artist font and size");
-        obs_properties_add_int_slider(props, "overlay_scale", "Overlay size (%)", 25, 200, 1);
-        obs_properties_add_bool(props, "preview", "Preview when paused");
+        auto text = obs_properties_create();
+        obs_properties_add_font(text, "title_font", "Title font and size");
+        obs_properties_add_color(text, "title_color", "Title color");
+        obs_properties_add_font(text, "artist_font", "Artist font and size");
+        obs_properties_add_color(text, "artist_color", "Artist color");
+        obs_properties_add_int_slider(text, "overlay_scale", "Overlay size (%)", 25, 200, 1);
+        obs_properties_add_bool(text, "preview", "Preview when paused");
+        obs_properties_add_group(props, "track", "Track", OBS_GROUP_NORMAL, text);
+        auto toggle = obs_properties_add_bool(props, "showMeter", "Show audio meters");
+        auto colors = obs_properties_create();
+        for (size_t i = 0; i < 3; ++i) obs_properties_add_color(colors, barKeys[i], barNames[i]);
+        obs_properties_add_color(colors, "label_color", "Labels");
+        auto group = obs_properties_add_group(props, "meter_colors", "Meter colors", OBS_GROUP_NORMAL, colors);
+        obs_property_set_visible(group, false);
+        obs_property_set_modified_callback(toggle, [](obs_properties_t *root, obs_property_t *, obs_data_t *s) {
+            auto group = obs_properties_get(root, "meter_colors");
+            const bool enabled = obs_data_get_bool(s, "showMeter");
+            if (obs_property_visible(group) == enabled) return false;
+            obs_property_set_visible(group, enabled);
+            return true;
+        });
         return props;
     };
     obs_register_source(&overlay);

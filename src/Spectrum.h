@@ -35,7 +35,7 @@ public:
             cursor = (cursor + 1) % N;
         }
     }
-    void analyze(std::string& json) {
+    void analyze(std::string *json, std::array<float, 3> *levels) {
         // Pack L and R into one complex transform; separate conjugate pairs afterwards.
         for (int i = 0; i < N; ++i) fft[reverse[i]] = samples[(cursor + i) % N] * window[i];
         for (int span = 2; span <= N; span *= 2) {
@@ -50,8 +50,10 @@ public:
                 }
             }
         }
-        json.clear();
-        json += "{\"bands\":[";
+        if (json) *json = "{\"bands\":[";
+        // Same stereo ranges and RMS scaling as the original browser meters.
+        constexpr int edges[] = {0, 20, 46, 64};
+        if (levels) levels->fill(0);
         for (int side = 0; side < 2; ++side) {
             for (int i = 0; i < 64; ++i) {
                 float peak = 0;
@@ -62,13 +64,22 @@ public:
                 float db = 10 * log10f(std::max(1e-12f, peak * .25f));
                 float level = db <= -86 ? 0 : std::max(0.f, powf(10.f, (db + 22) / 44) - .035f);
                 if (level > .8f) level = 1 - .04f / (level - .6f);
-                char digits[8];
-                auto end = std::to_chars(digits, digits+sizeof digits, int(level*1000+.5f)).ptr;
-                json.append(digits, end);
-                json += ',';
+                if (levels) (*levels)[i < edges[1] ? 0 : i < edges[2] ? 1 : 2] += level * level;
+                if (json) {
+                    char digits[8];
+                    auto end = std::to_chars(digits, digits+sizeof digits, int(level*1000+.5f)).ptr;
+                    json->append(digits, end);
+                    *json += ',';
+                }
             }
         }
-        json.back() = ']';
-        json += '}';
+        if (levels) {
+            for (size_t i = 0; i < levels->size(); ++i)
+                (*levels)[i] = 3 * std::sqrt((*levels)[i] / (2 * (edges[i+1] - edges[i])));
+        }
+        if (json) {
+            json->back() = ']';
+            *json += '}';
+        }
     }
 };

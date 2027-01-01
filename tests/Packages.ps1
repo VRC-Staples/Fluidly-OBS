@@ -16,6 +16,9 @@ for ($i = 0; $i -lt 2; $i++) {
     if ($layer.Count -ne 1 -or $layer[0].id -ne $types[$i] -or !$items[$i].visible) {
         throw "Missing, hidden or misplaced layer: $($types[$i])"
     }
+    if ($layer[0].settings.PSObject.Properties['showMeter'] -and $layer[0].settings.showMeter) {
+        throw "Starter meters must be off: $($types[$i])"
+    }
 }
 
 function Test-Archive($Name, $Binary, $Data) {
