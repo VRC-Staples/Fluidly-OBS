@@ -1,5 +1,6 @@
 # Exercise each extracted ZIP against the matching libobs, without touching a user profile.
-param([string]$Setup, [string]$ObsRoot, [string]$Version, [switch]$Live)
+param([string]$Setup, [string]$ObsRoot, [string]$Version, [switch]$Live,
+      [ValidateSet('auto','spotify','spotifast')][string]$Player = 'auto')
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -36,7 +37,7 @@ function Test-Archive($Name, $Binary, $Data) {
         }
         $env:Path = "$ObsRoot\bin\64bit;$savedPath"
         $params = @("$root/$Binary".Replace('\','/'), "$root/$Data".Replace('\','/'))
-        if ($Live -and $Name -ne 'OBS32-portable') { $params += '--live' }
+        if ($Live -and $Name -ne 'OBS32-portable') { $params += '--live', $Player.ToLowerInvariant() }
         & $contract @params
         if ($LASTEXITCODE) { throw "$Name failed on OBS $major ($LASTEXITCODE)" }
         Write-Host "PASS: $Name archive, setup payload and starter layers"

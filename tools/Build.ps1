@@ -1,7 +1,9 @@
 #Requires -Version 5.1
-param([switch]$Test, [switch]$Live, [switch]$ModuleOnly, [switch]$Release, [string]$VerifyDir)
+param([switch]$Test, [switch]$Live, [switch]$ModuleOnly, [switch]$Release, [string]$VerifyDir,
+      [ValidateSet('auto','spotify','spotifast')][string]$Player = 'auto')
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
+if ($Player -ne 'auto' -and !$Live) { throw 'Use -Live with -Player to test a specific player.' }
 $originalPath = $env:Path
 $root = Split-Path -Parent $PSScriptRoot
 function Assert-ReleaseTree {
@@ -68,7 +70,7 @@ try {
                 Write-Host "Testing OBS $major"
                 # CI runs on Windows Server. Only Windows 11 runs the installer.
                 if (!$ModuleOnly) { & ../tests/Install.ps1 -Setup $setup -ObsRoot $portable }
-                & ../tests/Packages.ps1 -Setup $setup -ObsRoot $portable -Version $version -Live:$Live
+                & ../tests/Packages.ps1 -Setup $setup -ObsRoot $portable -Version $version -Live:$Live -Player $Player
             }
         }
     } finally { Pop-Location }

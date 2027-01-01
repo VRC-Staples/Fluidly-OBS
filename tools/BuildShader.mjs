@@ -2,21 +2,28 @@ import {mkdirSync, readFileSync, writeFileSync} from 'node:fs';
 import {runInNewContext} from 'node:vm';
 
 const local = path => new URL(path, import.meta.url);
-const html = readFileSync(local('../shader/Fluidlyv0.8.0.html'), 'utf8');
+const version = '0.9.0';
+const html = readFileSync(local(`../shader/Fluidlyv${version}.html`), 'utf8');
 const adapter = readFileSync(local('../shader/FluidlyHost.js'), 'utf8');
 // Evaluate only the versioned, local shader's data declarations, not its browser code.
 const start = html.indexOf('const themes = [');
 const end = html.indexOf('const live = {};', start);
 const sizes = html.match(/const profileSizes = \[.*?\];/);
 if (start < 0 || end < 0 || !sizes || !html.includes('<body>')) throw Error('Unrecognized Fluidly schema');
-const {groups, properties, themes, motions, lights, reactions, profileSizes, reactionKeys} = runInNewContext(
-  `${html.slice(start, end)}\n${sizes[0]}\n({groups, properties, themes, motions, lights, reactions, profileSizes, reactionKeys})`,
-  {}, {timeout: 1000});
-const sectionNames = ['Presets', 'Audio', 'Fluid motion', 'Colors', 'Lighting', 'Background', 'Performance'];
+// OBS is a native host. The standalone page alone consults the browser motion preference.
+const schema = html.slice(start, end).replace("const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');", '');
+const {groups, properties, themes, motions, lights, reactions, profileSizes, reactionKeys, routeGroups} = runInNewContext(
+  `${schema}\n${sizes[0]}\n({groups, properties, themes, motions, lights, reactions, profileSizes, reactionKeys, routeGroups})`,
+  {wallpaper: true}, {timeout: 1000});
+// The browser-only diagnostics panel is hidden in host mode. OBS has its own meters.
+delete properties.diagnostics;
+groups['Detection & calibration'] = groups['Detection & calibration'].filter(key => key !== 'diagnostics');
+const sectionNames = ['Presets', 'Audio', 'Detection & calibration', 'Choreography', 'Tempo & phrases',
+  'Trails & swirl', 'Fluid motion', 'Colors', 'Lighting', 'Background', 'Performance', 'Modulation routes', ...routeGroups];
 const shaderKeys = sectionNames.flatMap(name => groups[name]);
-if (shaderKeys.length !== 61 || new Set(shaderKeys).size !== 61 ||
-    Object.keys(properties).length !== 61 || !shaderKeys.every(key => Object.hasOwn(properties, key))) {
-  throw Error('Expected all 61 Fluidly settings in their OBS sections');
+if (new Set(shaderKeys).size !== shaderKeys.length || Object.keys(properties).length !== shaderKeys.length ||
+    !shaderKeys.every(key => Object.hasOwn(properties, key))) {
+  throw Error('Every host setting must appear in exactly one OBS section');
 }
 
 const kinds = {bool: 'boolean', slider: 'slider', color: 'color', file: 'path', combo: 'combo'};
@@ -61,14 +68,16 @@ const selectors = [
   {key: 'profile', values: profileSizes.map(s => s ? {quality: s[0], simResolution: s[1]} : {})},
 ];
 
-// Keep the Lua integration's Energetic reaction and 30 FPS defaults.
-const defaults = {...selectors.find(({key}) => key === 'reaction').values[7], reaction: 7, frameLimit: 1};
+// Preserve existing scenes, including those that never saved an explicit audio preset.
+const energetic = reactions.findIndex(item => item.name === 'Energetic');
+if (energetic !== 7) throw Error('Saved Energetic preset index changed');
+const defaults = {...selectors.find(({key}) => key === 'reaction').values[energetic], reaction: energetic, frameLimit: 1};
 const fields = {
   ...properties,
   showMeter: {type: 'bool', text: 'Show audio meters on canvas', value: false},
   inputGain: {type: 'slider', text: 'Visualizer gain (%)', min: 0, max: 400, value: 100},
 };
-const cpp = ['// Generated from Fluidly v0.8.0 by BuildShader.mjs.'];
+const cpp = [`// Generated from Fluidly v${version} by BuildShader.mjs.`];
 for (const [key, p] of Object.entries(fields)) {
   const label = key === 'backgroundFile' ? 'Background image' : p.text;
   const value = defaults[key] ?? p.value;
@@ -94,7 +103,8 @@ for (const [i, name] of sectionNames.entries()) {
 }
 cpp.push('constexpr Section sections[] = {');
 for (const [i, name] of sectionNames.entries()) {
-  cpp.push(`    {"section${i + 1}", ${quote(name)}, section${i + 1}},`);
+  const label = name === 'Tempo & phrases' ? 'Tempo and surface' : name.replace(' & ', ' and ');
+  cpp.push(`    {"section${i + 1}", ${quote(label)}, section${i + 1}, ${routeGroups.includes(name)}},`);
 }
 cpp.push('};');
 
@@ -125,10 +135,13 @@ const profileState = html.indexOf(`      ${sizes[0]}`, imageState);
 const imageLoader = html.indexOf('      function imageStatus(text) {', profileState);
 const settingValidation = html.indexOf('      function validated(p, raw) {', imageLoader);
 const imageOpacity = 'config.TRANSPARENT = !!imageURL && val > 0;';
+const initialBurst = 'if (!properties.reduced.value) multipleSplats(Math.floor(Math.random() * 20) + 5);';
 if (imageState < 0 || profileState < 0 || imageLoader < 0 || settingValidation < 0 ||
-    !html.includes(imageOpacity)) throw Error('Unrecognized Fluidly image loader');
+    !html.includes(imageOpacity) || !html.includes(initialBurst)) throw Error('Unrecognized Fluidly startup or image loader');
+// Wait for the saved Reduce motion setting before emitting the first burst.
 const page = (html.slice(0, imageState) + html.slice(profileState, imageLoader) + html.slice(settingValidation))
-  .replace(imageOpacity, 'config.TRANSPARENT = hasImage() && val > 0;');
+  .replace(imageOpacity, 'config.TRANSPARENT = hasImage() && val > 0;')
+  .replace(initialBurst, '');
 
 mkdirSync(local('../build/'), {recursive: true});
 writeFileSync(local('../build/Fluidly-OBS.html'), page.replace('<body>', () => `<body><script>${adapter}</script>`));

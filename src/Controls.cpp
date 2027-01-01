@@ -29,6 +29,7 @@ struct Section {
     const char *key;
     const char *label;
     std::span<const Field *const> fields;
+    bool route;
 };
 
 struct Assignment {
@@ -76,6 +77,21 @@ void add_field(obs_properties_t *group, const Field &field)
             obs_property_list_add_int(list, option.label, option.value);
         break;
     }
+}
+
+bool show_routes(obs_properties_t *root, obs_property_t *, obs_data_t *settings)
+{
+    const bool enabled = settings && obs_data_get_bool(settings, "routing");
+    bool changed = false;
+    for (const auto &section : sections) {
+        if (!section.route) continue;
+        auto *group = obs_properties_get(root, section.key);
+        if (obs_property_visible(group) != enabled) {
+            obs_property_set_visible(group, enabled);
+            changed = true;
+        }
+    }
+    return changed;
 }
 
 bool valid_index(long long index, const Selector &selector)
@@ -152,6 +168,9 @@ obs_properties_t *fluidly_properties(obs_data_t *current)
             add_field(group, *field);
         obs_properties_add_group(root, section.key, section.label, OBS_GROUP_NORMAL, group);
     }
+
+    obs_property_set_modified_callback(obs_properties_get(root, "routing"), show_routes);
+    show_routes(root, nullptr, current);
 
     // OBS invokes modified callbacks on open, before the user touches a property.
     // Seed this tree from effective values without retaining the settings object.

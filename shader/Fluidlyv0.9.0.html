@@ -233,6 +233,7 @@
       }
       #pages button {
         flex: 1;
+        padding-inline: 4px;
         color: var(--sub);
         background: none;
         border-radius: 0;
@@ -419,6 +420,31 @@
       #audioStatus {
         color: var(--foam);
       }
+      #motion details details {
+        margin-left: 8px;
+        padding-left: 10px;
+        border-left: 2px solid var(--line);
+      }
+      #motion details details > summary {
+        font-size: 14px;
+        color: var(--foam);
+      }
+      #motion .actions {
+        flex-wrap: wrap;
+      }
+      #motion .actions button {
+        white-space: nowrap;
+      }
+      #analysisReadout {
+        color: var(--foam);
+        font-variant-numeric: tabular-nums;
+        white-space: pre-line;
+      }
+      #motion :disabled {
+        color: var(--sub);
+        opacity: 0.7;
+        cursor: not-allowed;
+      }
       #audioStatus:empty {
         display: none;
       }
@@ -555,6 +581,7 @@
           <div id="pages" role="group" aria-label="Settings sections">
             <button aria-pressed="true" aria-controls="looks">Looks</button>
             <button aria-pressed="false" aria-controls="audio">Audio</button>
+            <button aria-pressed="false" aria-controls="motion">Motion</button>
             <button aria-pressed="false" aria-controls="setup">Setup</button>
           </div>
           <button id="paletteBack" hidden>‹ Back to Looks</button>
@@ -572,7 +599,33 @@
               <small id="audioStatus" role="status"></small>
               <small id="audioNote" role="status" hidden></small>
             </div>
-            <div id="setup" hidden></div>
+            <div id="motion" hidden>
+              <small id="motionHint"></small>
+              <div class="actions" id="motionModes">
+                <button id="useFlow">Use Flow</button>
+                <button id="useHybrid">Use Hybrid</button>
+              </div>
+            </div>
+            <div id="setup" hidden>
+              <details id="preferences" open>
+                <summary>Saved settings</summary>
+                <small id="saveStatus" role="status">Settings save in this browser. Export a copy before moving the HTML file.</small>
+                <div class="actions">
+                  <button id="exportSettings">Export JSON</button>
+                  <button id="importSettings">Import JSON</button>
+                  <input id="settingsFile" type="file" accept=".json,application/json" hidden>
+                </div>
+                <button id="factoryReset" aria-controls="resetChoices" aria-expanded="false">Restore factory defaults…</button>
+                <div id="resetChoices" hidden>
+                  <small>Reset all settings and remove the current background image? This cannot be undone.</small>
+                  <div class="actions">
+                    <button id="cancelReset">Cancel</button>
+                    <button id="confirmReset">Reset settings</button>
+                  </div>
+                </div>
+                <small>Files never include your background image, audio or capture permissions.</small>
+              </details>
+            </div>
           </div>
         </section>
         <div id="bar">
@@ -626,7 +679,7 @@
     <script>
       'use strict';
       /*
-      Fluidly v0.8.0 — standalone adaptation of Fluids v6
+      Fluidly v0.9.0 — standalone adaptation of Fluids v6
       https://github.com/rocksdanister/WebGL-Fluid-Simulation/releases/tag/v6
 
       Embedded artwork and texture credits:
@@ -2233,11 +2286,51 @@
           name: 'Energetic', sensitivity: 174, midSensitivity: 160,
           trebleSensitivity: 180, intensity: 175, quietBoost: 36, accentGap: 68,
         },
+        {
+          name: 'Undertow', responseMode: 2, path: 0, smoothing: 120, decay: 1150,
+          sensitivity: 140, midSensitivity: 78, trebleSensitivity: 42, impact: 85, detector: 1,
+        },
+        {
+          name: 'Orrery', responseMode: 2, path: 1, smoothing: 90, decay: 670,
+          impact: 72, detector: 1, stereoWidth: 85, colorDrive: 38, detail: 120,
+        },
+        {
+          name: 'Northern sky', responseMode: 1, path: 2, smoothing: 320, decay: 1650,
+          quietBoost: 24, colorDrive: 58, detail: 76, intensity: 65,
+        },
+        {
+          name: 'Silk threads', responseMode: 2, path: 3, smoothing: 80, decay: 560,
+          trebleSensitivity: 140, impact: 55, detail: 140, detector: 1, colorDrive: 25,
+        },
+        {
+          name: 'Spring tide', responseMode: 2, path: 4, smoothing: 65, decay: 810,
+          sensitivity: 130, impact: 95, detector: 1, kickStyle: 1, accentGap: 130,
+        },
       ];
       const reactionKeys = [
         'responseMode', 'smoothing', 'decay', 'accentGap', 'quietBoost',
         'sensitivity', 'midSensitivity', 'trebleSensitivity', 'intensity',
+        'path', 'impact', 'detail', 'stereoWidth', 'colorDrive', 'kickStyle', 'detector',
       ];
+      const paths = ['Confluence', 'Orbit', 'Aurora', 'Weave', 'Fountain'];
+      const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+      const routeSources = ['Bass', 'Midrange', 'Treble', 'Brightness', 'Clock', 'Accent'];
+      const destinations = ['Push', 'Bend', 'Filament width', 'Color', 'Kick'];
+      // Route depths are signed offsets in percent of the destination range.
+      // Event routes are separate from continuous routes: they spend one accepted kick.
+      const routes = [0, 1, 2, 5].map((source, i) => ({
+        enabled: toggle('Enabled', false),
+        source: combo('Source', routeSources, source),
+        side: combo('Listen to', ['Both', 'Left', 'Right'], 0),
+        target: combo('Destination', destinations, i === 3 ? 4 : i),
+        curve: combo('Curve', ['Linear', 'Square', 'Square root'], 0),
+        depth: slider('Depth (%)', -100, 100, 35),
+        rest: slider('Rest (%)', -100, 100, 0),
+        limit: slider('Limit (%)', 0, 100, 60),
+        lag: slider('Lag (ms)', 0, 1500, 120),
+        value: 0,
+      }));
+      const routeKeys = ['enabled', 'source', 'side', 'target', 'curve', 'depth', 'rest', 'limit', 'lag'];
       const layerMenu = (label, items) =>
         combo(label, ['Follow look', ...items.map((t) => t.name)], 0);
       const properties = {
@@ -2413,7 +2506,25 @@
         reaction: combo('Audio preset', reactions.map((r) => r.name), 0),
         quietBoost: slider('Quiet boost (%)', 0, 100, 0),
         accentGap: slider('Burst spacing (%)', 50, 200, 100),
-        responseMode: combo('Response', ['Bursts', 'Flow'], 0),
+        responseMode: combo('Response', ['Bursts', 'Flow', 'Hybrid'], 0),
+        path: combo('Motion style', paths, 0),
+        impact: slider('Impact (%)', 0, 100, 70),
+        detail: slider('Fine detail (%)', 0, 150, 100),
+        stereoWidth: slider('Stereo width (%)', 0, 140, 100),
+        colorDrive: slider('Color response (%)', 0, 100, 0),
+        kickStyle: combo('Accent', ['Redirect', 'Split kick'], 0),
+        detector: combo('Detect', ['Level rise', 'Spectral rise'], 0),
+        trim: slider('Input trim (%)', 10, 300, 100),
+        distinctBass: toggle('Count each bass bin once', false),
+        diagnostics: toggle('Show band readings', false),
+        clock: toggle('Sync path to tempo', false),
+        tempo: slider('Tempo (BPM)', 40, 220, 120),
+        tint: slider('Surface blend (%)', 0, 100, 0),
+        routing: toggle('Use routes', false),
+        tracers: combo('Tracers', ['Off', '512', '2,048', '4,096'], 0),
+        echo: slider('Echo half-life (ms)', 0, 1500, 0),
+        turbulence: slider('Local swirl (%)', 0, 100, 0),
+        reduced: toggle('Reduce motion', !wallpaper && reducedMotion.matches),
         smoothing: slider('Smoothing (ms)', 30, 600, 180),
         decay: slider('Release (ms)', 120, 2400, 900),
         profile: combo('Performance', ['Custom', 'Power saver', 'Balanced', 'High', 'Ultra'], 0),
@@ -2475,15 +2586,29 @@
           'sunRaysWeight',
         ],
         Background: ['backgroundColor', 'backgroundFile', 'backgroundFit', 'backgroundOpacity'],
-        Audio: ['audioReact', 'reaction', ...reactionKeys, 'randomSplats'],
-        Performance: ['profile', 'quality', 'simResolution', 'frameLimit'],
+        Audio: ['audioReact', 'reaction', 'responseMode', 'intensity', 'sensitivity',
+          'midSensitivity', 'trebleSensitivity', 'quietBoost', 'randomSplats'],
+        'Detection & calibration': ['detector', 'accentGap', 'trim', 'distinctBass', 'diagnostics'],
+        Choreography: ['path', 'impact', 'kickStyle', 'smoothing', 'decay', 'detail', 'stereoWidth', 'colorDrive'],
+        'Tempo & phrases': ['clock', 'tempo', 'tint'],
+        'Modulation routes': ['routing'],
+        'Trails & swirl': ['tracers', 'echo', 'turbulence'],
+        Performance: ['profile', 'quality', 'simResolution', 'frameLimit', 'reduced'],
       };
+      const motionSections = ['Choreography', 'Tempo & phrases', 'Modulation routes', 'Trails & swirl'];
+      for (const [i, route] of routes.entries()) {
+        for (const key of routeKeys) properties[`route${i}_${key}`] = route[key];
+      }
       const layers = {
         palette: { keys: groups.Colors, items: themes },
         physics: { keys: groups['Fluid motion'], items: motions },
         lighting: { keys: groups.Lighting, items: lights },
       };
       const visualKeys = new Set(Object.values(layers).flatMap((layer) => layer.keys));
+      const routeGroups = routes.map((_, i) => `Route ${i + 1}`);
+      for (const [i, name] of routeGroups.entries())
+        groups[name] = routeKeys.map((key) => `route${i}_${key}`);
+      const routeNames = routeGroups.flatMap((name) => groups[name]);
       const propertyOrder = Object.values(groups).flat();
       propertyOrder.forEach((key, order) => {
         properties[key].order = order;
@@ -2550,9 +2675,18 @@
       let captureEpoch = 0;
       let lastSound = -Infinity;
       let lastSample = -Infinity;
+      const clamp = (x, lo = 0, hi = 1) => Math.max(lo, Math.min(hi, x));
+      const previousSpectrum = new Float32Array(128);
+      const offsets = new Float32Array(destinations.length);
+      let eventId = 0;
+      let beat = 0;
+      let surface = 0;
+      let lastTap = 0;
+      let nextReading = 0;
       const channels = [0, 64].map((offset) => ({
         offset,
         direction: offset === 0 ? 1 : -1,
+        brightness: 0,
         envelopes: ranges.map(() => ({
           level: 0,
           baseline: 0,
@@ -2560,21 +2694,33 @@
           armed: true,
           strength: 0,
           energy: 0,
+          raw: 0,
+          follower: 0,
+          accepted: 0,
+          at: -Infinity,
+          applied: 0,
         })),
       }));
 
       function resetAudio() {
+        previousSpectrum.fill(0);
+        offsets.fill(0);
+        for (const route of routes) route.value = 0;
         for (const channel of channels) {
+          channel.brightness = 0;
           for (const env of channel.envelopes) {
             env.level = env.baseline = env.nextBurst = env.strength = env.energy = 0;
             env.armed = true;
+            env.raw = env.follower = env.accepted = env.applied = 0;
+            env.at = -Infinity;
           }
         }
         lastSound = lastSample = -Infinity;
+        nextReading = 0;
         flowDebt = 0;
       }
 
-      function onSpectrum(bands) {
+      function onSpectrum(bands, edges = null) {
         if (
           stopped ||
           !audioEnabled ||
@@ -2587,7 +2733,9 @@
           return;
         const now = performance.now();
         // The host stops sending frames during silence. Don't keep a stale noise floor.
-        const flow = properties.responseMode.value === 1;
+        const mode = properties.responseMode.value;
+        const flow = mode === 1;
+        const spectral = !flow && properties.detector.value === 1;
         if (!flow && now - lastSample > 350) resetAudio();
         const dt = Math.min(100, now - lastSample);
         lastSample = now;
@@ -2595,39 +2743,128 @@
         const release = flow ? 0 : 1 - Math.exp(-dt / 95);
         const follow = flow ? 0 : 1 - Math.exp(-dt / 320);
         const boost = properties.quietBoost.value * 0.03;
+        const trim = properties.trim.value / 100;
+        const unique = edges && properties.distinctBass.value;
+        let frameEvent = 0;
         for (const channel of channels) {
           let start = channel.offset;
+          let total = 0, weighted = 0;
           for (let band = 0; band < ranges.length; band++) {
             const range = ranges[band];
             const env = channel.envelopes[band];
             const end = channel.offset + range.end;
-            let power = 0;
+            let power = 0, flux = 0, count = 0;
             for (let i = start; i < end; i++) {
-              const sample = Number.isFinite(bands[i]) ? Math.max(0, Math.min(1, bands[i])) : 0;
+              const bin = i - channel.offset;
+              if (unique && !band && bin && edges[bin] === edges[bin - 1]) continue;
+              const sample = Number.isFinite(bands[i]) ? clamp(bands[i]) : 0;
               power += sample * sample;
+              count++;
+              if (spectral) {
+                // A one-slot pitch slide is not necessarily a new attack.
+                const reference = Math.max(previousSpectrum[i],
+                  i > start ? previousSpectrum[i - 1] : 0,
+                  i + 1 < end ? previousSpectrum[i + 1] : 0);
+                flux += Math.max(0, sample - reference) ** 2;
+              }
             }
-            let energy = Math.sqrt(power / (end - start));
+            env.raw = Math.sqrt(power / count);
+            let energy = Math.min(1, trim * env.raw);
             // A fixed floor keeps quiet backgrounds from being normalized to full scale.
             if (boost) energy = energy < 0.006 ? 0 : energy * (1 + boost) / (1 + boost * energy);
             start = end;
             if (energy > 0.025) lastSound = now;
-            if (flow) {
-              env.energy = energy;
-              continue;
-            }
+            env.energy = energy;
+            total += energy;
+            weighted += energy * band * 0.5;
+            if (flow) continue;
             env.level += (energy - env.level) * (energy > env.level ? attack : release);
             const rise = env.level - env.baseline;
             env.baseline += rise * follow;
             // A held note must settle before it can trigger another accent.
-            const accent = rise * range.gain;
+            const onset = spectral ? Math.sqrt(flux / count) * trim : rise;
+            const accent = onset * range.gain;
             if (accent < range.threshold * 0.5) env.armed = true;
-            if (env.armed && now >= env.nextBurst && accent > range.threshold && energy >= env.level) {
+            if (env.armed && now >= env.nextBurst && accent > range.threshold &&
+                (spectral ? energy > 0.025 : energy >= env.level)) {
               env.armed = false;
-              env.strength = Math.min(1, rise * 2.4) * intensity;
+              env.strength = Math.min(1, onset * 2.4) * intensity;
               env.nextBurst = now + range.cooldown * properties.accentGap.value / 100;
+              // One musical decision per observation, retaining the individual stereo weights.
+              frameEvent ||= ++eventId;
+              env.accepted = frameEvent;
+              env.applied = 0;
+              env.at = now;
             }
           }
+          channel.brightness = total > 0.025 ? weighted / total : 0;
         }
+        if (spectral) {
+          for (let i = 0; i < 128; i++)
+            previousSpectrum[i] = Number.isFinite(bands[i]) ? clamp(bands[i]) : 0;
+        }
+      }
+
+      function routeInput(channel, source) {
+        if (source < 3) return channel.envelopes[source].energy;
+        if (source === 3) return channel.brightness;
+        if (source === 4) return 0.5 - 0.5 * Math.cos(beat * Math.PI * 2);
+        const e = channel.envelopes;
+        return Math.min(1, Math.max(e[0].strength, e[1].strength, e[2].strength));
+      }
+
+      function advanceMotion(now, seconds) {
+        beat = (beat + seconds * properties.tempo.value / 60) % 16;
+        const fresh = now - lastSample < 100;
+        if (Number.isFinite(lastSample) && properties.responseMode.value !== 1) {
+          for (const channel of channels)
+            for (const env of channel.envelopes)
+              if (env.strength && now - env.at >= 100) env.strength = 0;
+        }
+        offsets.fill(0);
+        if (properties.routing.value) {
+          for (const route of routes) {
+            if (!route.enabled.value) continue;
+            const source = route.source.value, side = route.side.value;
+            const event = source === 5;
+            const target = route.target.value;
+            if (event !== (target === 4)) continue;
+            let x = 0;
+            if (fresh || source === 4) {
+              x = side ? routeInput(channels[side - 1], source)
+                : Math.max(routeInput(channels[0], source), routeInput(channels[1], source));
+            }
+            if (event && !x) continue;
+            if (route.curve.value === 1) x *= x;
+            if (route.curve.value === 2) x = Math.sqrt(x);
+            const lag = event ? 0 : route.lag.value;
+            route.value += (x - route.value) * (lag ? 1 - Math.exp(-seconds * 1000 / lag) : 1);
+            const limit = route.limit.value;
+            offsets[target] += clamp(route.rest.value + route.depth.value * route.value, -limit, limit) / 100;
+          }
+        }
+        const bright = fresh ? Math.max(channels[0].brightness, channels[1].brightness) : 0;
+        const target = clamp((properties.tint.value + bright * properties.colorDrive.value) / 100 + offsets[3]);
+        if (surface === target) return;
+        const blendTime = Math.max(0.15, properties.transition.value * 0.25);
+        surface += (target - surface) * (1 - Math.exp(-seconds / blendTime));
+        if (Math.abs(target - surface) < 0.0001) surface = target;
+      }
+
+      function showReadings(now) {
+        if (!properties.diagnostics.value || wallpaper || panel.hidden || byId('audio').hidden ||
+            now < nextReading) return;
+        nextReading = now + 125;
+        const lines = [];
+        const pct = (x) => Math.round(100 * x);
+        for (const channel of channels) {
+          for (const [i, env] of channel.envelopes.entries()) {
+            const label = ['Bass', 'Mid', 'High'][i];
+            lines.push(`${channel.offset ? 'R' : 'L'} ${label}: ${pct(env.raw)} → ${pct(env.energy)} · ` +
+              `${pct(env.baseline)} · ${env.armed ? 'ready' : 'held'} · #${env.accepted} · ${pct(env.applied)}`);
+          }
+        }
+        byId('analysisReadout').textContent = lines.join('\n');
       }
 
       // Follow the signal even between host callbacks. Integrate dye and impulse
@@ -2644,29 +2881,88 @@
         const attack = 1 - Math.exp((-1000 * dt) / properties.smoothing.value);
         const release = 1 - Math.exp((-1000 * dt) / properties.decay.value);
         const fresh = now - lastSample < 100;
+        const hybrid = properties.responseMode.value === 2;
+        const path = properties.path.value;
+        const width = properties.stereoWidth.value / 100;
+        const detail = properties.detail.value / 100;
+        const bend = clamp(offsets[1], -1, 1);
+        const push = clamp(1 + offsets[0], 0, 2);
+        let split = hybrid && properties.kickStyle.value === 1;
+        const turn = bend * Math.PI / 3;
+        const cos = Math.cos(turn), sin = Math.sin(turn);
         for (const channel of channels) {
           const side = channel.direction;
           for (let band = 0; band < 3; band++) {
             const env = channel.envelopes[band];
             const target = fresh ? env.energy : 0;
-            env.level += (target - env.level) * (target > env.level ? attack : release);
-            const level = (env.level * ranges[band].gain * intensity * live.response) / 100;
-            const power = Math.min(1.5, level + (idle && band === 1 ? 0.17 : 0));
+            env.follower += (target - env.follower) * (target > env.follower ? attack : release);
+            const level = (env.follower * ranges[band].gain * intensity * live.response) / 100;
+            const power = Math.min(1.5, (level + (idle && band === 1 ? 0.17 : 0)) *
+              (band === 2 ? detail : 1));
+            const kick = hybrid && now - env.at < 100 && !properties.reduced.value
+              ? clamp(env.strength * (properties.impact.value / 100 + offsets[4])) : 0;
+            env.strength = 0;
+            if (kick) env.applied = power < 0.007 || !push ? 0 : kick;
             if (power < 0.007) continue;
-            const t = flowTime * (band === 0 ? 0.43 : band === 1 ? 0.83 : 1.87) + side * 1.8;
-            const x = 0.5 - side * (0.18 + 0.14 * Math.cos(t));
-            const y = 0.5 + 0.28 * Math.sin(t * 0.81 + band * 2);
+            const sync = properties.clock.value;
+            const phase = sync ? beat * Math.PI / (band === 0 ? 8 : band === 1 ? 4 : 2)
+              : flowTime * (band === 0 ? 0.43 : band === 1 ? 0.83 : 1.87);
+            const t = phase + side * 1.8;
+            const wave = Math.sin(t), sweep = Math.cos(t);
+            let x = 0.5 - side * (0.18 + 0.14 * sweep);
+            let y = 0.5 + 0.28 * Math.sin((sync ? t : t * 0.81) + band * 2);
             const speed = power * dt * (band === 0 ? 720 : band === 1 ? 540 : 290);
             const ink = dt * power * (band === 0 ? 1.75 : 1.25);
             const mix = 0.5 + 0.48 * Math.sin(t * 0.63 + side);
             flowColor.r = (1 - mix) * ink;
             flowColor.g = config.CUSTOM_COLOR ? 0 : ink * (0.5 + 0.5 * Math.cos(t));
             flowColor.b = mix * ink;
-            const radius = config.SPLAT_RADIUS * (band === 0 ? 2.5 : band === 1 ? 0.65 : 0.11);
-            // Low swells push inward, mids trace arcs, highs oscillate across the current.
-            const dx = band === 0 ? side : Math.cos(t);
-            const dy = band === 2 ? Math.sin(9 * t) : Math.sin(t) * (band === 0 ? 0.38 : 1);
-            splat(x, y, dx * speed, dy * speed, flowColor, radius);
+            const scale = band === 2 ? clamp(1 + offsets[2], 0.4, 2) : 1;
+            const radius = config.SPLAT_RADIUS * (band === 0 ? 2.5 : band === 1 ? 0.65 : 0.11) * scale;
+            // The Gaussian integral scales with radius; avoid adding ink with width.
+            flowColor.r /= scale;
+            flowColor.g /= scale;
+            flowColor.b /= scale;
+            let dx = band === 0 ? side : sweep;
+            let dy = band === 2 ? Math.sin(9 * t) : wave * (band === 0 ? 0.38 : 1);
+            if (path === 1) {
+              const orbit = 0.18 + 0.06 * band;
+              x = 0.5 + orbit * sweep;
+              y = 0.5 + orbit * wave;
+              dx = -wave;
+              dy = sweep;
+            } else if (path === 2) {
+              x = 0.5 + 0.32 * wave;
+              y = 0.22 + 0.09 * band + 0.08 * Math.sin(2 * t);
+              dx = 0.45 * sweep;
+              dy = 0.9;
+            } else if (path === 3) {
+              x = 0.5 + 0.3 * wave;
+              y = 0.5 + side * 0.2 * Math.sin(2 * t);
+              dx = sweep;
+              dy = side * 0.85 * Math.cos(2 * t);
+            } else if (path === 4) {
+              x = 0.5 - side * (0.06 + 0.04 * wave);
+              y = 0.14 + 0.05 * band;
+              dx = -side * (0.25 + 0.22 * sweep);
+              dy = 1 + 0.2 * wave;
+            }
+            x = 0.5 + (x - 0.5) * width;
+            const force = speed * push;
+            const vx = (dx * cos - dy * sin) * force;
+            const vy = (dy * cos + dx * sin) * force;
+            if (kick && split) {
+              split = false;
+              // Split a single budget between the stream and its edge. Never add dye twice.
+              const share = 0.65 * kick;
+              splat(x, y, vx * (1 - share), vy * (1 - share), flowColor, radius);
+              const edge = side * Math.sqrt(radius / 100) * 0.55;
+              splat(clamp(x + edge), y, -side * vy * share, side * vx * share, null, radius);
+            } else if (kick) {
+              const angle = side * kick * 1.35;
+              splat(x, y, vx * Math.cos(angle) - vy * Math.sin(angle),
+                vy * Math.cos(angle) + vx * Math.sin(angle), flowColor, radius);
+            } else splat(x, y, vx, vy, flowColor, radius);
           }
         }
       }
@@ -3061,6 +3357,20 @@
             backdrop.style.opacity = val / 100;
             config.TRANSPARENT = !!imageURL && val > 0;
             break;
+          case 'routing':
+            for (const route of routes) route.value = 0;
+            break;
+          case 'tracers':
+          case 'echo':
+            trailsDirty = true;
+            break;
+          case 'reduced':
+            trailsDirty = true;
+            if (val) splatStack.length = 0;
+            resetAudio();
+            break;
+          case 'detector':
+          case 'distinctBass':
           case 'responseMode':
             resetAudio();
             break;
@@ -3244,9 +3554,7 @@
           const key = keywords.join(' ');
           let variant = this.programs.get(key);
           if (!variant) {
-            const fragment = compileShader(gl.FRAGMENT_SHADER, this.fragmentShaderSource, keywords);
-            variant = new Program(this.vertexShader, fragment);
-            gl.deleteShader(fragment);
+            variant = fragmentProgram(this.fragmentShaderSource, this.vertexShader, keywords);
             this.programs.set(key, variant);
           }
           this.uniforms = variant.uniforms;
@@ -3276,7 +3584,11 @@
         gl.attachShader(program, fragmentShader);
         gl.linkProgram(program);
 
-        if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw gl.getProgramInfoLog(program);
+        if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+          const message = gl.getProgramInfoLog(program);
+          gl.deleteProgram(program);
+          throw new Error(message);
+        }
 
         return program;
       }
@@ -3298,7 +3610,11 @@
         gl.shaderSource(shader, source);
         gl.compileShader(shader);
 
-        if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) throw gl.getShaderInfoLog(shader);
+        if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
+          const message = gl.getShaderInfoLog(shader);
+          gl.deleteShader(shader);
+          throw new Error(message);
+        }
 
         return shader;
       }
@@ -3406,6 +3722,10 @@
         uniform sampler2D uSunrays;
         uniform sampler2D uDithering;
         uniform vec4 background;
+        uniform float surfaceMix;
+        #ifdef ECHO
+          uniform sampler2D uHistory;
+        #endif
         uniform mat3 palette;
         uniform vec4 blend; // shading, studio, rays, reflection
         #ifdef STUDIO
@@ -3424,7 +3744,11 @@
         }
 
         void main() {
-          vec3 c = palette * texture2D(uTexture, vUv).rgb;
+          vec3 pigment = texture2D(uTexture, vUv).rgb;
+          #ifdef ECHO
+            pigment = max(pigment, 0.68 * texture2D(uHistory, vUv).rgb);
+          #endif
+          vec3 c = palette * pigment;
           vec3 classic = c;
 
           #ifdef SHADING
@@ -3509,6 +3833,11 @@
             c = mix(classic, c, blend.y);
           #endif
           float a = max(c.r, max(c.g, c.b));
+          // A cool-to-warm gradient in the finished picture, never in the force field.
+          if (surfaceMix > 0.0) {
+            vec3 tint = mix(vec3(0.16, 0.78, 1.0), vec3(1.0, 0.63, 0.31), smoothstep(0.1, 1.2, a));
+            c = mix(c, tint * a, surfaceMix);
+          }
           gl_FragColor = vec4(c, a) + background * (1.0 - min(a, 1.0));
         }
       `;
@@ -3651,11 +3980,18 @@
           uniform vec3 color;
           uniform vec2 point;
           uniform float radius;
+          uniform float swirl;
 
           void main() {
             vec2 p = vUv - point.xy;
             p.x *= aspectRatio;
-            vec3 splat = exp(-dot(p, p) / radius) * color;
+            vec3 impulse = color;
+            if (swirl != 0.0) {
+              // Perpendicular gradient of the masked Gaussian potential, in grid space.
+              vec2 q = p * inversesqrt(radius);
+              impulse.xy += swirl * vec2(-q.y, q.x);
+            }
+            vec3 splat = exp(-dot(p, p) / radius) * impulse;
             gl_FragColor = vec4(splat, 1.0);
           }
         `
@@ -3925,6 +4261,185 @@
         gl.deleteTexture(target.texture);
       }
 
+      // Optional history is independent of solver resolution and never feeds back into it.
+      const trailCapable = typeof gl.createVertexArray === 'function' && ext.supportLinearFiltering;
+      const poolSizes = [0, 512, 2048, 4096];
+      let historyField = null, particles = null;
+      let echoProgram, transportProgram, strandProgram, strandArray;
+      let trailFailure = false;
+      let trailsDirty = true;
+
+      function showTrailSupport() {
+        const off = properties.reduced.value || trailFailure || !trailCapable;
+        byId('option-tracers').disabled = byId('option-echo').disabled = off;
+        byId('option-turbulence').disabled = properties.reduced.value;
+        byId('trailNote').textContent = trailFailure
+          ? 'Trail resources unavailable. Continuing with the original fluid.'
+          : !trailCapable ? 'Echo and tracers need WebGL 2. The fluid still works.'
+          : properties.reduced.value ? 'Turn off Reduce motion in Setup to use these effects.'
+          : 'Echo holds a fading image. Tracers follow the current. Both use additional graphics memory.';
+      }
+
+      function releasePair(pair) {
+        if (!pair) return;
+        releaseFBO(pair.read);
+        releaseFBO(pair.write);
+      }
+
+      function trailPair(pair, w, h, filter) {
+        if (pair && w === pair.width && h === pair.height) return pair;
+        releasePair(pair);
+        if (!w) return null;
+        return createDoubleFBO(w, h, ext.formatRGBA.internalFormat, ext.formatRGBA.format,
+          ext.halfFloatTexType, filter);
+      }
+
+      function fragmentProgram(source, vertex = baseVertexShader, keywords) {
+        const fragment = compileShader(gl.FRAGMENT_SHADER, source, keywords);
+        try {
+          return new Program(vertex, fragment);
+        } finally {
+          gl.deleteShader(fragment);
+        }
+      }
+
+      function prepareTrails() {
+        trailsDirty = false;
+        if (!trailCapable || trailFailure) return;
+        const enabled = !properties.reduced.value;
+        const echo = enabled && properties.echo.value > 0;
+        const count = enabled ? poolSizes[properties.tracers.value] : 0;
+        const scale = Math.min(0.5, 960 / Math.max(canvas.width, canvas.height));
+        const hadEcho = !!historyField;
+        try {
+          historyField = trailPair(historyField, echo ? Math.max(1, Math.round(canvas.width * scale)) : 0,
+            Math.max(1, Math.round(canvas.height * scale)), gl.LINEAR);
+          particles = trailPair(particles, count ? 64 : 0, count / 64, gl.NEAREST);
+          if (echo && !echoProgram) echoProgram = fragmentProgram(`
+            precision highp float;
+            varying vec2 vUv;
+            uniform sampler2D oldField, ink;
+            uniform float retain;
+            void main() {
+              vec3 old = texture2D(oldField, vUv).rgb * retain;
+              gl_FragColor = vec4(max(old, texture2D(ink, vUv).rgb), 1.);
+            }`);
+          if (count && !transportProgram) {
+            transportProgram = fragmentProgram(`
+              precision highp float;
+              varying vec2 vUv;
+              uniform highp sampler2D state, velocity;
+              uniform vec2 travel;
+              uniform float dt;
+              float hash(vec2 p) {
+                vec3 a = fract(p.xyx * vec3(.1031, .1030, .0973));
+                a += dot(a, a.yzx + 33.33);
+                return fract((a.x + a.y) * a.z);
+              }
+              void main() {
+                vec4 s = texture2D(state, vUv);
+                vec2 p = s.xy + travel * texture2D(velocity, s.xy).xy;
+                float life = s.z - dt;
+                if (life <= 0. || any(lessThan(p, vec2(0.))) || any(greaterThan(p, vec2(1.)))) {
+                  s.w = mod(s.w + 1., 1024.);
+                  vec2 seed = gl_FragCoord.xy + vec2(s.w, 3.1 * s.w);
+                  p = vec2(hash(seed), hash(seed.yx + 17.));
+                  life = 1. + 3. * hash(seed + 53.);
+                }
+                gl_FragColor = vec4(p, life, s.w);
+              }`);
+            const vertex = compileShader(gl.VERTEX_SHADER, `#version 300 es
+              precision highp float;
+              uniform highp sampler2D previous, current, ink;
+              uniform mat3 palette;
+              out vec4 tint;
+              void main() {
+                int id = gl_VertexID / 2;
+                ivec2 slot = ivec2(id % 64, id / 64);
+                vec4 a = texelFetch(previous, slot, 0);
+                vec4 b = texelFetch(current, slot, 0);
+                // A recycled slot must never bridge two lifetimes.
+                vec2 d = b.xy - a.xy;
+                float len = length(d);
+                float visible = a.w == b.w && len < .1 ? min(1., b.z * 3.) : 0.;
+                vec3 c = palette * texture(ink, b.xy).rgb;
+                float alpha = visible * min(.62, length(c) * .85);
+                tint = vec4(mix(vec3(1.), c / max(.001, length(c)), .52) * alpha, alpha);
+                vec2 tail = b.xy - d * min(3., .035 / max(len, .00001));
+                vec2 p = gl_VertexID % 2 == 0 ? tail : b.xy;
+                gl_Position = vec4(p * 2. - 1., 0., 1.);
+              }`);
+            try {
+              strandProgram = fragmentProgram(`#version 300 es
+                precision highp float;
+                in vec4 tint;
+                out vec4 frag;
+                void main() { frag = tint; }`, vertex);
+            } finally {
+              gl.deleteShader(vertex);
+            }
+            strandArray = gl.createVertexArray();
+            if (!strandArray) throw new Error('Could not allocate tracer vertex array');
+          }
+        } catch (error) {
+          // Optional GPU allocations can fail even after the base solver succeeded.
+          if (gl.isContextLost()) throw error;
+          console.warn('Fluidly trails unavailable:', error);
+          releasePair(historyField);
+          releasePair(particles);
+          historyField = particles = null;
+          for (const item of [echoProgram, transportProgram, strandProgram])
+            if (item) gl.deleteProgram(item.program);
+          echoProgram = transportProgram = strandProgram = null;
+          if (strandArray) gl.deleteVertexArray(strandArray);
+          strandArray = null;
+          trailFailure = true;
+          if (!wallpaper) showTrailSupport();
+        }
+        if (hadEcho !== !!historyField) shaderDirty = true;
+      }
+
+      function advanceTrails(seconds) {
+        if (historyField) {
+          const u = echoProgram.uniforms;
+          echoProgram.bind();
+          gl.viewport(0, 0, historyField.width, historyField.height);
+          gl.uniform1i(u.oldField, historyField.read.attach(0));
+          gl.uniform1i(u.ink, dye.read.attach(1));
+          gl.uniform1f(u.retain, 2 ** (-seconds * 1000 / properties.echo.value));
+          blit(historyField.write.fbo);
+          historyField.swap();
+        }
+        if (particles) {
+          const u = transportProgram.uniforms;
+          transportProgram.bind();
+          gl.viewport(0, 0, particles.width, particles.height);
+          gl.uniform1i(u.state, particles.read.attach(0));
+          gl.uniform1i(u.velocity, velocity.read.attach(1));
+          const travel = seconds * live.speed / 100;
+          gl.uniform2f(u.travel, travel * velocity.texelSizeX, travel * velocity.texelSizeY);
+          // Age in wall seconds. Tiny speed-scaled decrements can round away in half floats.
+          gl.uniform1f(u.dt, seconds);
+          blit(particles.write.fbo);
+          particles.swap();
+        }
+      }
+
+      function drawStrands() {
+        strandProgram.bind();
+        const u = strandProgram.uniforms;
+        gl.uniform1i(u.previous, particles.write.attach(0));
+        gl.uniform1i(u.current, particles.read.attach(1));
+        gl.uniform1i(u.ink, dye.read.attach(2));
+        gl.uniformMatrix3fv(u.palette, false, paletteMatrix);
+        gl.enable(gl.BLEND);
+        gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+        gl.bindVertexArray(strandArray);
+        gl.drawArrays(gl.LINES, 0, particles.width * particles.height * 2);
+        gl.bindVertexArray(null);
+        gl.disable(gl.BLEND);
+      }
+
       function initFramebuffers() {
         let simRes = getResolution(config.SIM_RESOLUTION);
         let dyeRes = getResolution(config.DYE_RESOLUTION);
@@ -4074,8 +4589,11 @@
         let fbo = gl.createFramebuffer();
         gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
         gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0);
-        if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE)
+        if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) {
+          gl.deleteFramebuffer(fbo);
+          gl.deleteTexture(texture);
           throw new Error(`Incomplete framebuffer: ${w} × ${h}`);
+        }
         gl.viewport(0, 0, w, h);
         gl.clear(gl.COLOR_BUFFER_BIT);
 
@@ -4099,7 +4617,13 @@
 
       function createDoubleFBO(w, h, internalFormat, format, type, param) {
         let fbo1 = createFBO(w, h, internalFormat, format, type, param);
-        let fbo2 = createFBO(w, h, internalFormat, format, type, param);
+        let fbo2;
+        try {
+          fbo2 = createFBO(w, h, internalFormat, format, type, param);
+        } catch (error) {
+          releaseFBO(fbo1);
+          throw error;
+        }
 
         return {
           width: w,
@@ -4195,6 +4719,7 @@
         if (live.studio > 0) displayKeywords.push('STUDIO');
         if (config.BLOOM) displayKeywords.push('BLOOM');
         if (config.SUNRAYS) displayKeywords.push('SUNRAYS');
+        if (historyField) displayKeywords.push('ECHO');
         displayMaterial.setKeywords(displayKeywords);
         shaderDirty = false;
         paletteDirty = true;
@@ -4216,7 +4741,7 @@
       function suspend() {
         if (frameId) cancelAnimationFrame(frameId);
         frameId = 0;
-        lastUpdateTime = 0;
+        lastUpdateTime = lastTap = 0;
         resetAudio();
         requestDraw();
       }
@@ -4233,15 +4758,18 @@
         if (!config.PAUSED && morphs.size) advanceMorphs(seconds);
         lastUpdateTime = now;
         if (needsResize || lastDpr !== window.devicePixelRatio) {
-          if (resizeCanvas()) buffersDirty = true;
+          if (resizeCanvas()) buffersDirty = trailsDirty = true;
           needsResize = false;
           lastDpr = window.devicePixelRatio;
         }
         if (buffersDirty) initFramebuffers();
+        if (trailsDirty) prepareTrails();
         if (shaderDirty) updateKeywords();
         if (session && !config.PAUSED) sampleAudio(session, now);
+        if (!config.PAUSED) advanceMotion(now, seconds);
         const random = properties.randomSplats.value;
-        const idle = (random || (!session && !touchOnly && !wallpaper)) && now - lastSound > 1500;
+        const idle = !properties.reduced.value && (random || (!session && !touchOnly && !wallpaper)) &&
+          now - lastSound > 1500;
         if (!config.PAUSED && properties.responseMode.value) {
           if (idle || (audioEnabled && Number.isFinite(lastSample))) moveFlow(now, seconds, idle);
         } else if (!config.PAUSED && idle && now - lastBurst >= (random ? 3500 : 4800)) {
@@ -4250,6 +4778,7 @@
         }
         if (!config.PAUSED) updateColors(seconds);
         applyInputs();
+        showReadings(now);
         if (!config.PAUSED && seconds > 0) {
           // Consume input once, then integrate the full interval in bounded solver steps.
           // Avoid an extra pass when floating-point noise nudges an exact multiple up.
@@ -4257,6 +4786,7 @@
           const count = Math.max(1, Math.ceil(interval * 60 - 1e-9));
           const dt = Math.min(1 / 60, interval / count);
           for (let i = 0; i < count; i++) step(dt);
+          if (historyField || particles) advanceTrails(seconds);
         }
         render(null);
         if (!config.PAUSED) requestDraw();
@@ -4291,8 +4821,9 @@
             for (let band = 0; band < ranges.length; band++) {
               const env = channel.envelopes[band];
               if (!env.strength) continue;
-              if (ranges[band].gain && live.response)
-                emitBurst(band, env.strength, channel.direction);
+              env.applied = ranges[band].gain && live.response && !properties.reduced.value
+                ? env.strength : 0;
+              if (env.applied) emitBurst(band, env.applied, channel.direction);
               env.strength = 0;
             }
           }
@@ -4410,11 +4941,13 @@
         gl.viewport(0, 0, width, height);
 
         drawDisplay(target == null ? null : target.fbo, width, height);
+        if (particles) drawStrands();
       }
 
       function drawDisplay(fbo, width, height) {
         displayMaterial.bind();
         const u = displayMaterial.uniforms;
+        gl.uniform1f(u.surfaceMix, surface);
         if (paletteDirty) {
           gl.uniformMatrix3fv(u.palette, false, paletteMatrix);
           paletteDirty = false;
@@ -4479,6 +5012,7 @@
           );
         }
         if (config.SUNRAYS) gl.uniform1i(displayMaterial.uniforms.uSunrays, sunrays.attach(3));
+        if (historyField) gl.uniform1i(u.uHistory, historyField.read.attach(4));
         blit(fbo);
       }
 
@@ -4603,10 +5137,16 @@
         gl.enable(gl.BLEND);
         gl.blendFuncSeparate(gl.ONE, gl.ONE, gl.ONE, gl.ZERO);
         const force = live.force / 100;
+        const swirl = properties.reduced.value ? 0 : properties.turbulence.value;
+        if (swirl) gl.uniform1f(splatProgram.uniforms.swirl,
+          Math.min(450, Math.hypot(dx, dy) * force) * swirl / 100 * (dx < 0 ? -1 : 1));
         gl.uniform3f(splatProgram.uniforms.color, dx * force, dy * force, 0);
         addSplat(velocity.read, x, y, rx, ry);
-        gl.uniform3f(splatProgram.uniforms.color, color.r, color.g, color.b);
-        addSplat(dye.read, x, y, rx, ry);
+        if (swirl) gl.uniform1f(splatProgram.uniforms.swirl, 0);
+        if (color) {
+          gl.uniform3f(splatProgram.uniforms.color, color.r, color.g, color.b);
+          addSplat(dye.read, x, y, rx, ry);
+        }
         gl.disable(gl.SCISSOR_TEST);
         gl.disable(gl.BLEND);
       }
@@ -4874,37 +5414,178 @@
         if (media.getUserMedia) add('mic');
       }
       let dismissed = false;
-      const audioKey = 'fluids-v6.audio';
-      const audioKeys = ['reaction', ...reactionKeys, 'randomSplats'];
+      const settingsKey = 'fluidly.settings';
+      const legacyKey = 'fluids-v6.audio';
+      const legacyKeys = ['reaction', ...reactionKeys, 'randomSplats', 'trim', 'distinctBass',
+        'clock', 'tempo', 'tint', 'routing', ...routeNames, ...groups['Trails & swirl'], 'reduced'];
+      // Only user controls. Never serialize the capture session, host or file inputs.
+      const savedKeys = propertyOrder.filter(key => properties[key].type !== 'file' &&
+        key !== 'audioReact' && key !== 'diagnostics');
+      const saveStatus = byId('saveStatus');
+      let initialSource = '';
+      let settingsRevision = 0;
+      let protectNewerSettings = false;
       let session = null,
         pending = null,
         idleTimer;
 
-      // Remember the kind of source, never a device, window, tab or grant.
-      function restoreAudioOptions() {
-        let saved;
-        try {
-          saved = JSON.parse(localStorage.getItem(audioKey));
-        } catch (error) {
-          if (!(error instanceof SyntaxError || error instanceof DOMException)) throw error;
+      function snapshot(portable = false) {
+        const values = {};
+        for (const key of savedKeys) {
+          if (!portable && key === 'reduced' && properties.reduced.value === reducedMotion.matches) continue;
+          values[key] = properties[key].value;
         }
-        if (Array.from(audioSource.options).some((option) => option.value === saved?.source))
-          audioSource.value = saved.source;
-        for (const name of audioKeys) {
-          const p = properties[name],
-            value = saved?.[name];
-          if (value != null && validated(p, value) === value) p.value = value;
+        return { format: 'fluidly', version: 1, source: audioSource.value, modified, values };
+      }
+
+      function validPreferences(data) {
+        if (data?.format !== 'fluidly' || data.version !== 1 ||
+            typeof data.modified !== 'boolean' || typeof data.source !== 'string' ||
+            (data.source !== '' && !Object.hasOwn(sources, data.source)) ||
+            !data.values || typeof data.values !== 'object' || Array.isArray(data.values)) return false;
+        const values = data.values;
+        for (const name of Object.keys(values)) if (!savedKeys.includes(name)) return false;
+        for (const name of savedKeys) {
+          if (name === 'reduced' && !Object.hasOwn(values, name)) continue;
+          const value = values[name];
+          if (value == null || validated(properties[name], value) !== value) return false;
+        }
+        for (const i of routes.keys()) {
+          if ((values[`route${i}_source`] === 5) !== (values[`route${i}_target`] === 4)) return false;
+        }
+        return true;
+      }
+
+      function applyPreferences({ values, source, modified: edited }) {
+        // A picker opened under the old settings must not connect after import or reset.
+        if (pending) stopAudio('Settings changed. Choose a source to reconnect.');
+        // Restore final targets directly, not via change(), which expands presets
+        // and would overwrite the user's individual layer and slider overrides.
+        for (const key of savedKeys) {
+          let value = values[key] ?? (key === 'reduced' ? reducedMotion.matches : defaults[key]);
+          if (!ext.supportLinearFiltering) {
+            if (key === 'quality') value = Math.max(1, value);
+            if (key === 'shading' || key === 'bloomEnable' || key === 'sunRaysEnable') value = false;
+          }
+          setValue(key, value);
+        }
+        if (Array.from(audioSource.options).some(option => option.value === source))
+          audioSource.value = source;
+        modified = edited;
+        controls.get('preset')();
+        for (const i of routes.keys()) showRoute(i);
+        resetAudio();
+        surface = properties.tint.value / 100;
+        showResponseControls();
+        showLightingControls();
+        audioMuted();
+        refreshSync();
+        requestDraw();
+      }
+
+      function saveSettings(message = 'Saved in this browser. Export a copy before moving the HTML file.') {
+        settingsRevision++;
+        if (protectNewerSettings) {
+          saveStatus.textContent = 'Newer settings found. Changes are temporary. Export a copy to keep them.';
+          return;
+        }
+        try {
+          localStorage.setItem(settingsKey, JSON.stringify(snapshot()));
+          saveStatus.textContent = message;
+        } catch (error) {
+          if (!(error instanceof DOMException)) throw error;
+          saveStatus.textContent = 'Browser storage unavailable or full. Changes are temporary. Export JSON to keep them.';
         }
       }
-      function saveAudioOptions() {
-        const values = { source: audioSource.value };
-        for (const name of audioKeys) values[name] = properties[name].value;
+
+      function restoreSettings() {
+        initialSource = audioSource.value;
         try {
-          localStorage.setItem(audioKey, JSON.stringify(values));
+          const text = localStorage.getItem(settingsKey);
+          if (text !== null) {
+            const data = JSON.parse(text);
+            if (!validPreferences(data)) {
+              protectNewerSettings = data?.format === 'fluidly' && data.version > 1;
+              saveStatus.textContent = protectNewerSettings
+                ? 'Newer settings found. Using defaults without overwriting them.'
+                : 'Invalid saved settings. Using defaults.';
+              return;
+            }
+            applyPreferences(data);
+            return;
+          }
+          const legacy = JSON.parse(localStorage.getItem(legacyKey));
+          if (!legacy || typeof legacy !== 'object') return;
+          const migrated = snapshot();
+          if (Object.hasOwn(sources, legacy.source)) migrated.source = legacy.source;
+          for (const name of legacyKeys) {
+            const value = legacy[name];
+            if (value != null && validated(properties[name], value) === value)
+              migrated.values[name] = value;
+          }
+          if (validPreferences(migrated)) {
+            applyPreferences(migrated);
+            saveSettings('Restored earlier audio settings in this browser.');
+          }
         } catch (error) {
-          // Local files can still run with storage disabled or full.
-          if (!(error instanceof DOMException)) throw error;
+          if (error instanceof SyntaxError) saveStatus.textContent = 'Unreadable saved settings. Using defaults.';
+          else if (error instanceof DOMException)
+            saveStatus.textContent = 'Storage unavailable. Export JSON to keep your settings.';
+          else throw error;
         }
+      }
+
+      function wirePreferences() {
+        byId('exportSettings').onclick = () => {
+          const file = new Blob([JSON.stringify(snapshot(true), null, 2)], { type: 'application/json' });
+          const link = document.createElement('a');
+          link.href = URL.createObjectURL(file);
+          link.download = 'fluidly-settings.json';
+          link.click();
+          setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+        };
+        const picker = byId('settingsFile');
+        byId('importSettings').onclick = () => picker.click();
+        picker.onchange = async () => {
+          const file = picker.files[0];
+          picker.value = '';
+          if (!file) return;
+          const revision = ++settingsRevision;
+          let data;
+          try {
+            if (file.size <= 65536) data = JSON.parse(await file.text());
+          } catch (error) {
+            if (!(error instanceof SyntaxError || error instanceof DOMException)) throw error;
+          }
+          if (revision !== settingsRevision) return;
+          if (!validPreferences(data)) {
+            saveStatus.textContent = 'Invalid or incompatible settings file. Nothing changed.';
+            return;
+          }
+          applyPreferences(data);
+          saveSettings('Imported and saved in this browser.');
+        };
+        const resetButton = byId('factoryReset');
+        const choices = byId('resetChoices');
+        function confirmReset(open) {
+          resetButton.setAttribute('aria-expanded', String(open));
+          choices.hidden = !open;
+          resetButton.hidden = open;
+          (open ? byId('cancelReset') : resetButton).focus();
+        }
+        resetButton.onclick = () => confirmReset(true);
+        byId('cancelReset').onclick = () => confirmReset(false);
+        byId('confirmReset').onclick = () => {
+          confirmReset(false);
+          protectNewerSettings = false;
+          removeImage();
+          setValue('diagnostics', false);
+          applyPreferences({ values: { quality: touchOnly ? 1 : defaults.quality },
+            source: initialSource, modified: false });
+          byId('playCue').disabled = true;
+          byId('cueNote').textContent = 'Remember this path, phase and look until the page closes.';
+          saveSettings('Factory defaults restored.');
+        };
       }
       function updateAudioStatus() {
         if (!session) return;
@@ -4956,6 +5637,9 @@
       }
       function makeAnalyser(context, track) {
         const source = context.createMediaStreamSource(new MediaStream([track]));
+        return analyseSource(context, source, track);
+      }
+      function analyseSource(context, source, track) {
         // Upmix mono to both sides; keep true stereo separated.
         const stereo = context.createGain();
         stereo.channelCountMode = 'explicit';
@@ -4990,10 +5674,7 @@
           nextMeter: 0,
         };
       }
-      function sampleAudio(state, now) {
-        if (now < state.next) return;
-        state.next = now + 1000 / 65;
-        if (state.track.muted || state.context.state !== 'running') return;
+      function readSpectrum(state) {
         const { analysers, edges, fft, bands } = state;
         let loudest = -Infinity;
         for (let side = 0; side < 2; side++) {
@@ -5014,17 +5695,25 @@
             bands[offset + i] = level <= 0.8 ? level : 1 - 0.04 / (level - 0.6);
           }
         }
+        return loudest;
+      }
+      function sampleAudio(state, now) {
+        if (now < state.next) return;
+        state.next = now + 1000 / 65;
+        if (state.track.muted || state.context.state !== 'running') return;
+        const loudest = readSpectrum(state);
         if (loudest > -80) state.audibleAt = now;
         const silent = now - state.audibleAt > 1500;
         if (state.silent !== silent) {
           state.silent = silent;
           updateAudioStatus();
         }
-        onSpectrum(bands);
+        onSpectrum(state.bands, state.edges);
         if (now < state.nextMeter || sound.hidden || document.body.classList.contains('rest')) return;
         state.nextMeter = now + 48;
         for (let i = 0; i < 3; i++) {
-          const level = Math.max(channels[0].envelopes[i].level, channels[1].envelopes[i].level);
+          const field = properties.responseMode.value ? 'follower' : 'level';
+          const level = Math.max(channels[0].envelopes[i][field], channels[1].envelopes[i][field]);
           meters[i].style.transform = `scaleY(${Math.min(1, 0.14 + level * 2.3)})`;
         }
       }
@@ -5134,7 +5823,7 @@
         full = byId('full');
       function togglePause() {
         config.PAUSED = !config.PAUSED;
-        lastUpdateTime = 0;
+        lastUpdateTime = lastTap = 0;
         requestDraw();
         resetAudio();
         updateAudioStatus();
@@ -5177,7 +5866,13 @@
           menu.append(category);
         });
         const index = () => properties.preset.value;
-        menu.onchange = () => chooseTheme(Number(menu.value));
+        menu.onchange = () => {
+          chooseTheme(Number(menu.value));
+          saveSettings();
+        };
+        group.addEventListener('click', (event) => {
+          if (event.target.closest('#prev, #next, #shuffle, #mix, #reset')) saveSettings();
+        });
         byId('prev').onclick = () => chooseTheme(index() > 1 ? index() - 1 : themes.length);
         byId('next').onclick = () => chooseTheme((index() % themes.length) + 1);
         byId('shuffle').onclick = () => {
@@ -5242,6 +5937,7 @@
               button.tabIndex = -1;
               button.onclick = () => {
                 change('palette', value);
+                saveSettings();
                 closePalettes();
               };
               grid.append(button);
@@ -5322,20 +6018,25 @@
       }
       function buildSettings() {
         for (const [section, keys] of Object.entries(groups)) {
-          const page =
-            section === 'Audio'
-              ? 'audio'
-              : section === 'Background' || section === 'Performance'
-                ? 'setup'
-                : 'looks';
+          const routeIndex = routeGroups.indexOf(section);
+          const page = routeIndex >= 0 ? 'routes'
+            : motionSections.includes(section) ? 'motion'
+            : section === 'Audio' || section === 'Detection & calibration' ? 'audio'
+            : section === 'Background' || section === 'Performance' ? 'setup' : 'looks';
           const group = document.createElement(section === 'Presets' ? 'div' : 'details');
           if (section !== 'Presets') {
-            group.open = page !== 'looks';
+            group.open = section === 'Audio' || section === 'Choreography' || page === 'setup';
             const title = document.createElement('summary');
             title.textContent = section === 'Audio' ? 'Audio response' : section;
             group.append(title);
           }
           byId(page).append(group);
+          if (section === 'Modulation routes') {
+            group.id = 'routes';
+            group.insertAdjacentHTML('beforeend',
+              '<small>Use signed depth to add or subtract from the live setting. Accent controls one Hybrid kick. Other sources adjust the current or color.</small>');
+          }
+          if (routeIndex >= 0) group.id = `route${routeIndex}`;
           for (const name of keys) {
             if (name === 'preset') {
               buildPresets(group);
@@ -5396,15 +6097,86 @@
             });
             input.oninput = () => {
               change(name, value());
-              if (audioKeys.includes(name)) {
+              if (routeIndex >= 0) {
+                const route = routes[routeIndex];
+                if (['enabled', 'source', 'side', 'target'].includes(name.split('_')[1])) route.value = 0;
+                if (route.source.value === 5) setValue(`route${routeIndex}_target`, 4);
+                else if (route.target.value === 4) setValue(`route${routeIndex}_target`, 0);
+                showRoute(routeIndex);
+              }
+              if (legacyKeys.includes(name) || name === 'diagnostics') {
                 showResponseControls();
                 audioMuted();
               }
             };
-            if (audioKeys.includes(name)) input.onchange = saveAudioOptions;
+            if (savedKeys.includes(name)) input.onchange = () => saveSettings();
             group.append(label);
           }
+          if (routeIndex >= 0) showRoute(routeIndex);
+          if (section === 'Detection & calibration') {
+            group.insertAdjacentHTML('beforeend', `
+              <small>Input trim affects the response, not playback. Distinct bins apply only to browser bass. Spectral rise ignores small pitch slides.</small>
+              <div id="readings" hidden>
+                <small>Raw → adjusted · reference · gate · hit ID · applied strength (%). Flow has no hit detector.</small>
+                <small id="analysisReadout"></small>
+              </div>`);
+          }
+          if (section === 'Tempo & phrases') buildCues(group);
+          if (section === 'Trails & swirl')
+            group.insertAdjacentHTML('beforeend', '<small id="trailNote" role="status"></small>');
         }
+      }
+
+      function showRoute(i) {
+        const route = routes[i];
+        const event = route.source.value === 5;
+        const target = byId(`option-route${i}_target`);
+        target.options[4].disabled = !event;
+        target.disabled = event;
+        byId(`option-route${i}_lag`).parentElement.hidden = event;
+        byId(`option-route${i}_side`).parentElement.hidden = route.source.value === 4;
+        const title = byId(`route${i}`).querySelector('summary');
+        title.textContent = `${i + 1}. ${routeSources[route.source.value]} → ` +
+          `${destinations[route.target.value]}${route.enabled.value ? '' : ' · Off'}`;
+      }
+
+      function buildCues(group) {
+        group.insertAdjacentHTML('beforeend', `
+          <div class="actions"><button id="tapTempo">Tap tempo</button><button id="restartPath">Restart path</button></div>
+          <small>Tap twice to set the pulse. The low path repeats every 16 beats. This clock does not listen for beats.</small>
+          <div class="actions"><button id="storeCue">Remember phrase</button><button id="playCue" disabled>Return</button></div>
+          <small id="cueNote" role="status">Remember this path, phase and look until the page closes.</small>`);
+        byId('tapTempo').onclick = () => {
+          const time = performance.now();
+          const gap = time - lastTap;
+          if (lastTap && gap >= 60000 / 220 && gap <= 1500) {
+            setValue('tempo', 60000 / gap);
+            setValue('clock', true);
+            saveSettings();
+          }
+          lastTap = time;
+          beat = 0;
+        };
+        byId('restartPath').onclick = () => { beat = flowTime = 0; };
+        let cue;
+        const keys = ['responseMode', 'path', 'clock', 'tempo', 'tint', 'stereoWidth', 'detail', 'colorDrive',
+          'preset', 'palette', 'physics', 'lighting', ...visualKeys];
+        byId('storeCue').onclick = () => {
+          cue = { beat, flowTime, modified, values: keys.map((key) => properties[key].value) };
+          byId('playCue').disabled = false;
+          byId('cueNote').textContent = `Remembered ${paths[properties.path.value]} with ${byId('theme').selectedOptions[0].text}.`;
+        };
+        byId('playCue').onclick = () => {
+          resetAudio();
+          beat = cue.beat;
+          flowTime = cue.flowTime;
+          const duration = config.PAUSED ? 0 : properties.transition.value;
+          keys.forEach((key, i) => setValue(key, cue.values[i], duration));
+          modified = cue.modified;
+          controls.get('preset')();
+          showResponseControls();
+          saveSettings();
+        };
       }
       function audioMuted() {
         const note = byId('audioNote');
@@ -5444,10 +6216,21 @@
       }
       function showResponseControls() {
         if (wallpaper) return;
-        const flow = !!properties.responseMode.value;
-        for (const name of ['smoothing', 'decay'])
-          byId('option-' + name).parentElement.hidden = !flow;
-        byId('option-accentGap').parentElement.hidden = flow;
+        const mode = properties.responseMode.value;
+        const reduced = properties.reduced.value;
+        const label = (key) => byId('option-' + key).parentElement;
+        for (const key of ['smoothing', 'decay', 'path', 'detail', 'stereoWidth'])
+          label(key).hidden = !mode;
+        for (const key of ['impact', 'kickStyle']) label(key).hidden = mode !== 2 || reduced;
+        for (const key of ['accentGap', 'detector']) label(key).hidden = mode === 1 || reduced;
+        byId('readings').hidden = !properties.diagnostics.value;
+        byId('motionModes').hidden = mode !== 0;
+        byId('motionHint').textContent = reduced
+          ? 'Reduced motion is on in Setup. Automatic bursts, kicks, trails and swirl are off.'
+          : mode === 2 ? 'Hybrid bends the current on each attack. Redirect uses the existing push.'
+          : mode === 1 ? 'Flow follows sustained sound. Choose Hybrid in Audio to add accents.'
+          : 'Choose Flow or Hybrid in Audio for moving paths. Bursts reacts to attacks only.';
+        showTrailSupport();
         const index = properties.reaction.value;
         const edited = reactionKeys.some((k) => properties[k].value !== (reactions[index][k] ?? defaults[k]));
         byId('option-reaction').value = edited ? '' : index;
@@ -5456,9 +6239,6 @@
       if (!ext.supportLinearFiltering)
         for (const key of ['bloomEnable', 'shading', 'sunRaysEnable'])
           properties[key].value = false;
-      updateKeywords();
-      initFramebuffers();
-      multipleSplats(Math.floor(Math.random() * 20) + 5);
       if (wallpaper) {
         dock.hidden = true;
         window.wallpaperPropertyListener = {
@@ -5472,9 +6252,22 @@
         if (nativeAudio) window.wallpaperRegisterAudioListener(onSpectrum);
       } else {
         listSources();
-        restoreAudioOptions();
-        for (const key of audioKeys) applySetting(key, properties[key].value);
         buildSettings();
+        wirePreferences();
+        restoreSettings();
+        reducedMotion.addEventListener('change', (event) => {
+          if (!event.matches) return;
+          setValue('reduced', true);
+          showResponseControls();
+        });
+        for (const [index, name] of ['useFlow', 'useHybrid'].entries()) {
+          byId(name).onclick = () => {
+            change('responseMode', index + 1);
+            showResponseControls();
+            saveSettings();
+            byId('option-path').focus();
+          };
+        }
         showLightingControls();
         showResponseControls();
         for (const button of pages) {
@@ -5492,7 +6285,7 @@
           audioSource.focus();
         };
         audioSource.onchange = () => {
-          saveAudioOptions();
+          saveSettings();
           if (!session) audioStatus.textContent = '';
           refreshSync();
         };
@@ -5549,6 +6342,9 @@
           if (!pending && !session) statusText('');
         });
       }
+      updateKeywords();
+      initFramebuffers();
+      if (!properties.reduced.value) multipleSplats(Math.floor(Math.random() * 20) + 5);
       window.addEventListener('resize', () => {
         needsResize = true;
         requestDraw();

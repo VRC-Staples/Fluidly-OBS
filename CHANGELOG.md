@@ -1,12 +1,32 @@
 # Changelog
 
-## 0.5.0 (unreleased)
+## 0.6.0 (unreleased)
 
-- Choose a music player, Chrome, an application, an output device or an OBS audio source.
-- Now Playing can follow a visualizer or use a separate player, browser, Windows session, manual entry or text file.
-- Choose what appears when track details are missing: nothing, the title alone or custom text.
-- Browser titles require an explicit choice. Chrome audio can include more than one tab.
-- The changes below from the private 0.4.1 build are also included.
+**Windows 11 x64 · OBS Studio 32 or 33 x64**
+
+- [Try Hybrid motion](README.md#try-hybrid-motion) with Fluidly 0.9.0. Choose Undertow, Orrery, Northern sky, Silk threads or Spring tide.
+- Set the tempo, map sound to motion or color, and add tracers, echo or swirl. Use **Reduce motion** for a quieter scene.
+- Keep your existing scenes. New sources still use Original, Energetic and 30 FPS. Meters stay off by default.
+
+**Install:** Close OBS. Pick one ZIP inside the download and follow the [install guide](README.md#install).
+
+| OBS | File |
+| --- | --- |
+| 33, standard or portable | `Fluidly-OBS-0.6.0-OBS33.zip` |
+| 32, standard | `Fluidly-OBS-0.6.0-OBS32.zip` |
+| 32, portable | `Fluidly-OBS-0.6.0-OBS32-portable.zip` |
+
+Prefer setup? Run `Fluidly-OBS-0.6.0-windows-x64.exe` **instead** of copying the ZIP. The builds are unsigned. Check `SHA256SUMS.txt` before installing.
+
+**First run:** Import `Fluidly-Starter-Scene.json`, then select **Scene Collection → Fluidly Starter**. [Test audio and text](README.md#choose-an-input).
+
+**Before streaming:** Chrome can mix tabs. System audio includes notifications. Browser titles are opt-in. Check the OBS mixer separately and use only audio you have permission to broadcast.
+
+## 0.5.0 (private build)
+
+Choose audio and track details separately. Use a player, Chrome, an app, a Windows output or an OBS audio source. Now Playing can also read a Windows media session, manual text or a local text file. Missing artist? Show the title alone or a custom message.
+
+Includes the fixes from 0.4.1 below.
 
 ## 0.4.1 (private build)
 

@@ -1,6 +1,9 @@
 // Install the native wallpaper input before Fluidly chooses a browser or host.
 const {loadImage, removeImage, hasImage} = (() => {
   const bands = new Float32Array(128);
+  // Match the native Spectrum analyzer's 2048-point FFT at 48 kHz. Low log
+  // bands can share a bin; Fluidly needs its index for the distinct bass option.
+  const edges = Uint16Array.from({length: 65}, (_, i) => Math.ceil(25 * 640 ** (i / 64) * 2048 / 48000));
   let gain = 1, previous;
   let selection, pendingImage, imageURL = '';
 
@@ -107,14 +110,15 @@ const {loadImage, removeImage, hasImage} = (() => {
       if (['preset','palette','physics','lighting','reaction','profile','transition'].includes(key)) change(key,value,duration);
       else setValue(key,value,duration);
     }
+    if (!previous && !properties.reduced.value) multipleSplats(Math.floor(Math.random() * 20) + 5);
     previous = options;
   }
   window.addEventListener('fluidlySettings', event => update(event.detail));
   window.wallpaperRegisterAudioListener = receive => {
     window.addEventListener('fluidlySpectrum', ({detail}) => {
-      if (document.hidden || !window.fluidReady || detail?.bands?.length !== 128) return;
+      if (!previous || document.hidden || !window.fluidReady || detail?.bands?.length !== 128) return;
       for (let i=0; i<128; i++) bands[i] = Math.min(1, detail.bands[i] * gain / 1000);
-      receive(bands);
+      receive(bands, edges);
     });
   };
   return {loadImage, removeImage, hasImage: () => !!imageURL};

@@ -21,7 +21,7 @@ function fixture(origin = 'http://absolute') {
   const requests = [], warnings = [], revoked = [];
   const backdrop = {style: {backgroundImage: ''}};
   const config = {TRANSPARENT: false};
-  const properties = {backgroundOpacity: {value: 100}};
+  const properties = {backgroundOpacity: {value: 100}, reduced: {value: true}};
   class Image {
     set src(url) {
       this.url = url;

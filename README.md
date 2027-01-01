@@ -2,24 +2,24 @@
 
 Turn audio into a moving background. Show the current track, the visualizer or both.
 
-[Download for OBS 33][obs33] · [Download for OBS 32][obs32] · [Starter scene][starter] · [All downloads][release]
+**0.4.0 downloads:** [OBS 33 ZIP][obs33] · [OBS 32 ZIP][obs32] · [OBS 32 portable ZIP][portable32] · [Starter scene][starter] · [All files][release]
 
-Downloads: 0.4.0 for Spotify and Spotifast. The [0.5.0 preview](CHANGELOG.md) adds more inputs. It is not in these downloads yet.
+**Testing 0.6.0?** Use the [candidate files](CHANGELOG.md#060-unreleased), not the older downloads above. Try [Hybrid motion](#try-hybrid-motion) with any supported input.
 
 ![Original in OBS with a white track title and lavender artist name at the bottom left](docs/images/original.gif)
 
-[Install](#install) · [Set up a scene](#set-up-a-scene) · [Choose an input](#choose-an-input-in-050) · [Recreate this look](#recreate-this-look) · [Troubleshooting](#troubleshooting)
+[Install](#install) · [Set up a scene](#set-up-a-scene) · [Choose an input](#choose-an-input) · [Recreate this look](#recreate-this-look) · [Troubleshooting](#troubleshooting)
 
 ## Install
 
 Windows 11 x64 · OBS Studio 32 or 33 x64 · Browser Source and Text (GDI+) enabled
 
-Choose one method. For portable OBS or the installer, skip to the matching instructions below.
+Check the OBS title bar for **32** or **33** and **Portable Mode**. Close OBS before copying files. Choose one method.
 
 ### Standard OBS
 
-1. Find your version in the OBS title bar. Download the [OBS 33 ZIP][obs33] or [OBS 32 ZIP][obs32].
-2. Close OBS. Right-click the ZIP and select **Extract All**.
+1. Download the ZIP ending in `-OBS33.zip` or `-OBS32.zip`. Skip **Source code**.
+2. Right-click the ZIP and select **Extract All**.
 3. In a second File Explorer window, enter `%ProgramData%\obs-studio\plugins` in the address bar. Create any missing folders.
 4. From the extracted ZIP, copy `fluidly-obs` into `plugins`. Windows may ask for administrator permission.
 
@@ -28,21 +28,26 @@ Choose one method. For portable OBS or the installer, skip to the matching instr
 Open `fluidly-obs`. Look for `data` directly inside it, not another `fluidly-obs` folder.
 
 <details>
-<summary>Portable OBS: where to extract each ZIP</summary>
+<summary>Portable OBS: try Fluidly without changing your usual scenes</summary>
 
-Close OBS. Open the portable folder that contains `bin` and `data`.
+Already use portable OBS? Start at step 3.
 
-- OBS 33: Extract the [OBS 33 ZIP][obs33]. Copy `fluidly-obs` into `plugins` in the portable folder. Create `plugins` if needed.
-- OBS 32: Extract the [OBS 32 portable ZIP][portable32]. Merge `data` and `obs-plugins` into the portable folder beside `bin`. Keep all unrelated files.
+1. Extract the [OBS Studio Windows x64 ZIP](https://github.com/obsproject/obs-studio/releases) into a new, writable folder.
+2. Before the first launch, create an empty `portable_mode.txt` beside `bin`. Show file extensions to avoid `.txt.txt`.
+3. Extract the Fluidly ZIP for your version:
+   - **OBS 33** (`-OBS33.zip`): Copy `fluidly-obs` into `plugins` beside `bin`. Create `plugins` if needed.
+   - **OBS 32** (`-OBS32-portable.zip`): Merge `data` and `obs-plugins` into the folder containing `bin`. Keep unrelated files.
+4. Run `bin\64bit\obs64.exe` from this copy. Check for **Portable Mode** in the title bar before importing anything.
+5. For a quick test, select **Cancel** in the Auto-Configuration Wizard. You do not need a streaming account.
 
 </details>
 
 <details>
 <summary>Windows installer: install without copying folders</summary>
 
-Close OBS. Run [Windows setup][setup]. Make sure that the OBS version and destination match your installation. Select **Install**.
+Run [Windows setup for 0.4.0][setup] or the installer from your beta files. Check the OBS version and destination. Select **Install**.
 
-For a custom location, open PowerShell in the download folder. Use the command for your setup and replace the example path:
+For a custom location, open PowerShell in the download folder. Replace the example filename and path with yours:
 
 ```powershell
 .\Fluidly-OBS-0.4.0-windows-x64.exe --obs-root "D:\Apps\obs-studio"
@@ -66,21 +71,21 @@ Start OBS. Open **Tools → Plugin Manager → Installed**. Make sure that **Flu
 
 ## Set up a scene
 
-Play music on this PC. Try Spotify for Windows or Spotifast first. Fluidly needs no separate login. It never adds sound to the OBS mixer.
+Play audio on this PC. Fluidly reacts to sound but does not add it to the OBS mixer. No separate login is required.
 
 ### Start with a new collection
 
 The starter adds both sources to a separate 1920 × 1080 collection. It does not replace your scenes.
 
-1. Download [Fluidly-Starter-Scene.json][starter]. The scene file does not install the plugin.
-2. In OBS, choose **Scene Collection → Import**. Select **Browse** and open the JSON file.
-3. Make sure that **Fluidly Starter** is checked. Select **Import**.
+1. Save `Fluidly-Starter-Scene.json` from the same release as the plugin. The JSON does not install Fluidly.
+2. Choose **Scene Collection → Import**. If OBS offers to search for collections, choose **No**.
+3. Select **Browse** and open the JSON file. Check **Fluidly Starter**, then select **Import**.
 
    ![Checked Fluidly Starter row in Import Scene Collection](docs/images/import.png)
 
 4. Choose **Scene Collection → Fluidly Starter**. Importing the file does not switch collections.
 
-The title and artist appear at the lower left. The background moves with the music. To go back, choose your previous collection from **Scene Collection**.
+Look for **Fluidly Now Playing** above **Fluidly Visualizer** in **Sources**. The title stays hidden until track details are available. To go back, choose your previous collection under **Scene Collection**.
 
 <details>
 <summary>Use an existing scene instead</summary>
@@ -99,11 +104,18 @@ For text only, add **Fluidly Now Playing**. For a background only, add **Fluidly
 
 If the canvas size differs, select both sources. Right-click the selection and choose **Transform → Fit to Screen**.
 
-## Choose an input in 0.5.0
+## Choose an input
 
-Double-click **Fluidly Visualizer**. Choose **Audio source**. Leave **Audio reactive** on.
+**Quick test with local audio (0.5.0 or later):**
 
-![Audio source in Fluidly Visualizer](docs/images/audio-input.png)
+1. Double-click **Fluidly Visualizer**. Set **Audio source → System audio** and **Output device → Windows default**. Select **OK**.
+2. Play audio through the default speakers or headphones. Look for motion in the preview.
+3. Double-click **Fluidly Now Playing**. Set **Track information → Manual**, enter a title and artist, then select **OK**.
+4. Check the lower-left corner for both lines. To see levels, enable **Show audio meters** in **Fluidly Now Playing**.
+
+![System audio with Windows default selected and the Original preset unchanged](docs/images/audio-input.png)
+
+**Prefer one app?** Change **Audio source** in **Fluidly Visualizer**. Leave **Audio reactive** on.
 
 | To react to | Choose |
 | --- | --- |
@@ -129,11 +141,33 @@ Double-click **Fluidly Now Playing**. Choose **Track information** independently
 - **Manual** uses the title and artist you enter.
 - **Text file** reads a local UTF-8 `.txt` file up to 4 KiB. Put the title on line 1 and the artist on line 2. Avoid links, network drives and cloud-only files.
 
-For YouTube, choose **Chrome** for audio and **Browser media → Chrome** for text. Play one tab at a time. The site supplies the video title and sometimes a channel name, not necessarily the song or artist. No extension or API key is needed. Fluidly cannot isolate a tab or identify a song by listening.
+**For a browser video:** Choose **Chrome** for audio and **Browser media → Chrome** for text. Play one tab at a time. A video title and channel may not match the song and artist. Fluidly cannot isolate a tab or identify songs by listening.
 
-If Windows doesn't identify the browser, **Browser media** stays blank. Check Windows media controls. If they show the right video, try **Active Windows session**. This can show titles from other apps too. Choose **Manual** for full control.
+If Windows does not identify Chrome, check Windows media controls. Try **Active Windows session** only if they show the right video. Other apps can take over that title.
 
-System audio, Chrome, OBS inputs and other applications do not supply track text through **Follow visualizer**. Choose a separate text source above. If either line is missing, **Missing information** hides the text by default. Choose **Title only** to keep an available title or **Custom text** to show a message instead.
+**For system audio, Chrome, OBS or Application:** Choose a separate text source. **Follow visualizer** has no track details for these inputs. By default, a missing title or artist hides both lines. Set **Missing information → Title only** to show an available title, or **Custom text** for a fallback.
+
+## Try Hybrid motion
+
+In 0.6.0, **Fluidly Visualizer** uses [Fluidly 0.9.0](https://github.com/VRC-Staples/Fluidly/releases/tag/v0.9.0).
+
+1. Leave **Presets → Complete look** on **Original**. In **Audio**, set **Audio preset** to **Orrery**.
+2. Play audio. **Hybrid** keeps the fluid moving between hits. Change **Choreography → Motion style** to try another path.
+3. To return to the default response, select **Energetic** under **Audio preset**.
+
+![OBS Audio settings with Audio reactive on, Orrery selected and Response set to Hybrid](docs/images/hybrid.png)
+
+<details>
+<summary>Tempo, routes and effects</summary>
+
+- **Tempo and surface:** Turn on **Sync path to tempo** and enter the BPM. Tempo is manual.
+- **Modulation routes:** Turn on **Use routes**, then enable a route. Try **Bass → Bend**. Pair **Accent** only with **Kick**, and vice versa.
+- **Trails and swirl:** Start with a short echo. Echo and tracers require WebGL 2.
+- **Performance → Reduce motion** turns off bursts, kicks, trails, idle animation and swirl. Use **Flow** for continuous movement.
+
+OBS saves these settings with the source. Tap tempo, phrase recall and the browser diagnostics panel belong to the standalone page.
+
+</details>
 
 ## Recreate this look
 
@@ -180,10 +214,10 @@ From 0.4.1, each source draws its own meters. With matching transforms, the top 
 | Problem | What to do |
 | --- | --- |
 | No Fluidly sources | Restart OBS outside Safe Mode. Check the ZIP version, folder path and [Plugin Manager](#confirm-the-installation). |
-| No title | Resume local playback. Check **Track information**. Try **Title only** if the artist is missing. Remote Spotify Connect playback is not supported. |
+| No title | Resume playback on this PC. In 0.5.0 or later, try **Track information → Manual** and fill in both lines. Remote Spotify Connect playback is not supported. |
 | Hidden text | Drag **Fluidly Now Playing** above **Fluidly Visualizer** in Sources. |
 | No motion | [Show the meters](#show-the-audio-meters). If they move, enable **Audio reactive** and raise **Visualizer gain (%)**. Gain changes motion, not volume. |
-| Empty meters | Confirm local playback. Protected audio can prevent analysis. |
+| Title but no levels | Check which app is playing on this PC. Two players can show the same title. Try **Automatic** in 0.5.0 or later. If needed, reopen the player and resume locally. Protected audio can prevent analysis. |
 | Missing background | Choose a local PNG, JPEG or WebP file. If the file moved, clear the old path and select it again. |
 | Black or slow preview | Enable browser hardware acceleration in OBS. Try a lower **Fluid quality** under **Performance**. The fluid can fade during silence. |
 
@@ -202,7 +236,7 @@ Close OBS first. Keep your scenes and profiles. Before you switch install method
 
 If you used `--obs-root` or `--portable`, use the same option and path again. After switching OBS versions, run setup again and select **Install**.
 
-With Setup 0.4.1 or later, repeat the same action after an interruption. If you already removed standard OBS, run `.\Fluidly-OBS-0.4.1-windows-x64.exe --uninstall` from PowerShell. For portable OBS, add `--portable "D:\Portable OBS"` and keep `portable_mode.txt`.
+With Setup 0.4.1 or later, repeat the same action after an interruption. If you already removed standard OBS, run your installer with `--uninstall` from PowerShell. For portable OBS, add `--portable "D:\Portable OBS"` and keep `portable_mode.txt`.
 
 Use Setup from the same or a newer release. Setup cannot replace a ZIP install or files you changed.
 
@@ -216,7 +250,7 @@ In the download folder, open PowerShell. Replace the example filename with your 
 Get-FileHash .\Fluidly-OBS-0.4.0-OBS33.zip -Algorithm SHA256
 ```
 
-Compare the hash with the entry for that file in [SHA256SUMS.txt][checksums]. If they differ, do not use the file.
+Compare the hash with `SHA256SUMS.txt` from the **same release** ([0.4.0 checksums][checksums]). If they differ, do not use the file.
 
 ## Privacy and audio
 
@@ -224,7 +258,7 @@ Fluidly analyzes sound locally. It does not record it, upload it or add it to th
 
 **System audio** includes notifications and other sounds on that output. Browser titles require **Browser media** or **Active Windows session**. Review the preview before streaming. Scene exports can include manual text, selected apps, device identifiers and local paths. Check **Desktop Audio** and other OBS audio sources separately.
 
-Fluidly grants no rights to record, synchronize or broadcast music. See the [Spotify user guidelines](https://www.spotify.com/legal/user-guidelines/) and [developer policy](https://developer.spotify.com/policy). This project is independent of Spotify and OBS.
+Use audio you have permission to pair with visuals and broadcast. Changing inputs does not grant permission. Check the [Spotify user guidelines](https://www.spotify.com/legal/user-guidelines/), [developer policy](https://developer.spotify.com/policy) and [YouTube terms](https://www.youtube.com/static?template=terms). Fluidly is independent of these services and OBS.
 
 <details>
 <summary>Build and test from source</summary>
@@ -243,6 +277,7 @@ Close OBS before local tests. Use a standard account. The portable copies under 
 | --- | --- |
 | `-Test` | Test portable setup and ZIPs with OBS 32.2.2 and 33.1.0. |
 | `-Live` | Also test track details and spectrum changes during local playback. |
+| `-Live -Player spotify` | Require audio and track details from Spotify itself. Use `spotifast` for the other player. |
 | `-ModuleOnly` | Test packages without running setup. |
 | `-Release` | Require a clean checkout, test packages and include the committed source. |
 
