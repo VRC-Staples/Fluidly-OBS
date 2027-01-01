@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.6.0 (private beta)
+## 0.6.0 (beta)
 
 **Windows 11 x64 · OBS Studio 32 or 33 x64**
 
@@ -20,7 +20,7 @@ Prefer setup? Run `Fluidly-OBS-0.6.0-windows-x64.exe` **instead** of copying the
 
 **First run:** Import `Fluidly-Starter-Scene.json`, then select **Scene Collection → Fluidly Starter**. [Test audio and text](README.md#choose-an-input).
 
-**Before streaming:** Chrome can mix tabs. System audio includes notifications. Browser titles are opt-in. Check the OBS mixer separately and use only audio you have permission to broadcast.
+**Before you go live:** Preview the overlay and check the OBS mixer. Chrome can mix tabs. System audio includes notifications. Use only audio you have permission to visualize and broadcast.
 
 ## 0.5.0 (private build)
 
@@ -58,6 +58,6 @@ Includes the fixes from 0.4.1 below.
 
 ## [0.1.0](https://github.com/VRC-Staples/Fluidly-OBS/releases/tag/v0.1.0)
 
-- Added Fluidly Visualizer with audio-reactive presets for local Spotify and Spotifast playback.
+- Added Fluidly Visualizer with presets that react to local playback.
 - Added Fluidly Now Playing with separate title and artist fonts and an overlay size control.
 - Added setup, updates and removal for OBS 32 on Windows 11 x64.
